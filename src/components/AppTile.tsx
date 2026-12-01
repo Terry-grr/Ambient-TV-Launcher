@@ -109,10 +109,10 @@ export const AppTile: React.FC<AppTileProps> = ({
         compact ? 'p-0.5 sm:p-1' : 'px-1.5 py-2'
       }`}
     >
-      {/* True 16:9 Tile: Native TV banners fill edge-to-edge; fallback icons sit over obsidian #050608 without squircle boxes */}
+      {/* True 16:9 Tile (80% scale): Native TV banners fill edge-to-edge; fallback icons sit over obsidian #050608 without squircle boxes */}
       <div
         ref={tileRef}
-        className={`relative flex aspect-video w-full items-center justify-center overflow-hidden rounded-xl border transition-colors duration-200 sm:rounded-2xl ${
+        className={`relative flex aspect-video w-[80%] items-center justify-center overflow-hidden rounded-xl border transition-colors duration-200 sm:rounded-2xl ${
           isMovingSource
             ? 'border-amber-300/80 bg-[#050608]'
             : isFocused
@@ -136,14 +136,14 @@ export const AppTile: React.FC<AppTileProps> = ({
           <AppIconGlyph
             iconKey={app.iconKey}
             accentColor={app.accentColor}
-            className="h-7 w-7 sm:h-10 sm:w-10"
+            className="h-6 w-6 sm:h-8 sm:w-8"
           />
         )}
 
         {/* Long-press circular indicator for mobile touch feedback */}
         {holdProgress > 0.08 && (
           <svg
-            className="pointer-events-none absolute inset-0 m-auto h-7 w-7 -rotate-90 sm:h-10 sm:w-10"
+            className="pointer-events-none absolute inset-0 m-auto h-6 w-6 -rotate-90 sm:h-8 sm:w-8"
             viewBox="0 0 44 44"
             aria-hidden="true"
           >

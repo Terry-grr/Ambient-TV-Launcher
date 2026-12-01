@@ -30,6 +30,11 @@ import {
   WeatherTag,
 } from '../types/launcher';
 import { getEffectiveWeatherTags } from '../services/wallpaperCatalogService';
+import {
+  getAlbumPoolKey,
+  LocalAlbumUploadMeta,
+  normalizeAlbumName,
+} from '../utils/albumStorage';
 import { isSafeHttpUrl } from '../utils/urlValidation';
 import { QrCodeSvg } from './QrCodeSvg';
 import { QrPasteModal } from './QrPasteModal';
@@ -42,6 +47,7 @@ interface AlbumPickerModalProps {
   activeWallpaperId: string;
   slideshowIntervalSec: number;
   slideshowPools: Record<SlideshowPoolKey, boolean>;
+  customAlbumPools: Record<string, boolean>;
   syncBackgroundToWeather: boolean;
   activeWeatherTag: WeatherTag | null;
   weatherTagsMap: Record<string, WeatherTag[]>;
@@ -50,19 +56,25 @@ interface AlbumPickerModalProps {
   refreshingCatalog: boolean;
   removedCuratedCount: number;
   onToggleSlideshowPool: (poolKey: SlideshowPoolKey) => void;
+  onToggleCustomAlbumPool: (albumKey: string) => void;
   onToggleSyncWeather: () => void;
   onToggleImageWeatherTag: (wallpaperId: string, tag: WeatherTag) => void;
   onRefreshCatalog: (category?: CuratedCategory) => Promise<void>;
   onRestoreCuratedWallpapers: () => void;
   onSelectWallpaper: (wallpaperId: string) => void;
-  onUploadFiles: (files: FileList | File[]) => Promise<void>;
+  onUploadFiles: (files: FileList | File[], meta?: LocalAlbumUploadMeta) => Promise<void>;
   onDeleteLocalPhoto: (id: string) => Promise<void>;
   onHideCuratedWallpaper: (id: string) => void;
   onClearLocalAlbum: () => Promise<void>;
-  onAddCustomUrl: (url: string, title: string, creator: string) => void;
+  onAddCustomUrl: (url: string, title: string, creator: string, album?: string) => void;
   onRemoveCustomUrl: (id: string) => void;
   onChangeSlideshowInterval: (sec: number) => void;
-  onUpdateWallpaperMeta: (wallpaperId: string, title: string, creator: string) => void;
+  onUpdateWallpaperMeta: (
+    wallpaperId: string,
+    title: string,
+    creator: string,
+    album?: string
+  ) => void;
   onClose: () => void;
 }
 
@@ -75,6 +87,7 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
   activeWallpaperId,
   slideshowIntervalSec,
   slideshowPools,
+  customAlbumPools,
   syncBackgroundToWeather,
   activeWeatherTag,
   weatherTagsMap,
@@ -83,6 +96,7 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
   refreshingCatalog,
   removedCuratedCount,
   onToggleSlideshowPool,
+  onToggleCustomAlbumPool,
   onToggleSyncWeather,
   onToggleImageWeatherTag,
   onRefreshCatalog,
@@ -110,10 +124,13 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
   const [editingTagsId, setEditingTagsId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editCreator, setEditCreator] = useState('');
+  const [editAlbum, setEditAlbum] = useState('');
   const [brokenIds, setBrokenIds] = useState<Record<string, boolean>>({});
+  const [localAlbumInput, setLocalAlbumInput] = useState('');
   const [urlInput, setUrlInput] = useState('');
   const [titleInput, setTitleInput] = useState('');
   const [creatorInput, setCreatorInput] = useState('');
+  const [urlAlbumInput, setUrlAlbumInput] = useState('');
   const [urlError, setUrlError] = useState<string | null>(null);
   const [urlPasteNotice, setUrlPasteNotice] = useState<string | null>(null);
   const [showUrlQrModal, setShowUrlQrModal] = useState(false);
@@ -140,7 +157,8 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
     if (!files || files.length === 0) return;
     setUploading(true);
     try {
-      await onUploadFiles(files);
+      const cleanAlbum = normalizeAlbumName(localAlbumInput);
+      await onUploadFiles(files, cleanAlbum ? { album: cleanAlbum } : undefined);
     } finally {
       setUploading(false);
     }
@@ -160,6 +178,7 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
     setEditingTagsId(item.id);
     setEditTitle(item.title);
     setEditCreator(item.creator);
+    setEditAlbum(item.album || '');
   };
 
   const closeTagEditor = () => {
@@ -178,11 +197,19 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
         (editingWallpaper.sourceType === 'local-album'
           ? 'Device Album'
           : 'Web Image');
+      const nextAlbum = normalizeAlbumName(editAlbum);
+      const prevAlbum = normalizeAlbumName(editingWallpaper.album);
       if (
         nextTitle !== editingWallpaper.title ||
-        nextCreator !== editingWallpaper.creator
+        nextCreator !== editingWallpaper.creator ||
+        nextAlbum !== prevAlbum
       ) {
-        onUpdateWallpaperMeta(editingWallpaper.id, nextTitle, nextCreator);
+        onUpdateWallpaperMeta(
+          editingWallpaper.id,
+          nextTitle,
+          nextCreator,
+          nextAlbum || undefined
+        );
       }
     }
     setEditingTagsId(null);
@@ -231,14 +258,68 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
     focusCardById,
   ]);
 
+  const { namedAlbums, untaggedLocalCount, untaggedUrlCount } = useMemo(() => {
+    const albumMap = new Map<string, { key: string; label: string; count: number }>();
+    let localUntagged = 0;
+    let urlUntagged = 0;
+    for (const item of localWallpapers) {
+      const key = getAlbumPoolKey(item.album);
+      if (key) {
+        const existing = albumMap.get(key);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          albumMap.set(key, {
+            key,
+            label: normalizeAlbumName(item.album),
+            count: 1,
+          });
+        }
+      } else {
+        localUntagged += 1;
+      }
+    }
+    for (const item of customUrlWallpapers) {
+      const key = getAlbumPoolKey(item.album);
+      if (key) {
+        const existing = albumMap.get(key);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          albumMap.set(key, {
+            key,
+            label: normalizeAlbumName(item.album),
+            count: 1,
+          });
+        }
+      } else {
+        urlUntagged += 1;
+      }
+    }
+    const sorted = Array.from(albumMap.values()).sort((a, b) =>
+      a.label.localeCompare(b.label, undefined, { sensitivity: 'base' })
+    );
+    return {
+      namedAlbums: sorted,
+      untaggedLocalCount: localUntagged,
+      untaggedUrlCount: urlUntagged,
+    };
+  }, [localWallpapers, customUrlWallpapers]);
+
+  const activeAlbumFilterKey = browseFilter.startsWith('album:')
+    ? browseFilter.slice('album:'.length)
+    : null;
+
   const visibleWallpapers = useMemo(() => {
     return allCombined.filter((item) => {
-      if (browseFilter === 'local-album' && item.sourceType !== 'local-album') return false;
-      if (browseFilter === 'custom-urls' && item.sourceType !== 'custom-urls') return false;
-      if (
+      if (activeAlbumFilterKey !== null) {
+        if (getAlbumPoolKey(item.album) !== activeAlbumFilterKey) return false;
+      } else if (browseFilter === 'local-album') {
+        if (item.sourceType !== 'local-album') return false;
+      } else if (browseFilter === 'custom-urls') {
+        if (item.sourceType !== 'custom-urls') return false;
+      } else if (
         browseFilter !== 'all' &&
-        browseFilter !== 'local-album' &&
-        browseFilter !== 'custom-urls' &&
         !(item.sourceType === 'curated' && item.category === browseFilter)
       ) {
         return false;
@@ -252,7 +333,14 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
       }
       return tags.includes(weatherFilter);
     });
-  }, [allCombined, browseFilter, weatherFilter, weatherTagsMap, activeWeatherTag]);
+  }, [
+    allCombined,
+    browseFilter,
+    activeAlbumFilterKey,
+    weatherFilter,
+    weatherTagsMap,
+    activeWeatherTag,
+  ]);
 
   const poolCounts = useMemo(() => {
     const counts: Record<SlideshowPoolKey, number> = {
@@ -267,30 +355,42 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
       'ink-art': 0,
       architecture: 0,
       geometric: 0,
-      'local-album': localWallpapers.length,
-      'custom-urls': customUrlWallpapers.length,
+      'local-album': untaggedLocalCount,
+      'custom-urls': untaggedUrlCount,
     };
     for (const item of curatedWallpapers) {
       if (item.category) counts[item.category] += 1;
     }
     return counts;
-  }, [curatedWallpapers, localWallpapers.length, customUrlWallpapers.length]);
+  }, [curatedWallpapers, untaggedLocalCount, untaggedUrlCount]);
 
   const refreshCategory: CuratedCategory | undefined =
+    activeAlbumFilterKey === null &&
     browseFilter !== 'all' &&
     browseFilter !== 'local-album' &&
     browseFilter !== 'custom-urls'
-      ? browseFilter
+      ? (browseFilter as CuratedCategory)
+      : undefined;
+
+  const selectedAlbumMeta =
+    activeAlbumFilterKey !== null
+      ? namedAlbums.find((a) => a.key === activeAlbumFilterKey)
       : undefined;
 
   const currentCategoryLabel =
-    browseFilter === 'all'
+    activeAlbumFilterKey !== null
+      ? selectedAlbumMeta
+        ? `Album: ${selectedAlbumMeta.label} (${selectedAlbumMeta.count})`
+        : 'Album (0)'
+      : browseFilter === 'all'
       ? `All Categories (${allCombined.length})`
       : browseFilter === 'local-album'
       ? `Local Photos (${localWallpapers.length})`
       : browseFilter === 'custom-urls'
       ? `Custom URLs (${customUrlWallpapers.length})`
-      : `${CURATED_CATEGORY_LABELS[browseFilter]} (${poolCounts[browseFilter]})`;
+      : `${CURATED_CATEGORY_LABELS[browseFilter as CuratedCategory]} (${
+          poolCounts[browseFilter as SlideshowPoolKey]
+        })`;
 
   const currentWeatherLabel =
     weatherFilter === 'all'
@@ -310,6 +410,11 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
     })),
     { value: 'local-album', label: 'Local Photos', count: localWallpapers.length },
     { value: 'custom-urls', label: 'Custom URLs', count: customUrlWallpapers.length },
+    ...namedAlbums.map((album) => ({
+      value: `album:${album.key}` as AlbumBrowseFilter,
+      label: `Album: ${album.label}`,
+      count: album.count,
+    })),
   ];
 
   const weatherOptions: Array<{
@@ -542,7 +647,8 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                               {item.title}
                             </p>
                             <p className="truncate text-[11px] text-white/60">
-                              {categoryText} · {item.creator}
+                              {categoryText}
+                              {item.album ? ` · ${item.album}` : ''} · {item.creator}
                             </p>
                             <p className="truncate text-[11px] text-white/45">
                               Weather: {tagsText}
@@ -711,7 +817,7 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                       Include in Active Slideshow
                     </div>
                     <p className="mt-0.5 text-xs text-white/55">
-                      Pick curated categories, local photos, and custom URLs
+                      Pick curated categories, untagged local/URL items, and named albums
                     </p>
                   </div>
                   {removedCuratedCount > 0 && (
@@ -729,6 +835,11 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                   {(Object.keys(SLIDESHOW_POOL_LABELS) as SlideshowPoolKey[]).map(
                     (key) => {
                       const checked = slideshowPools[key];
+                      const poolLabel =
+                        namedAlbums.length > 0 &&
+                        (key === 'local-album' || key === 'custom-urls')
+                          ? `${SLIDESHOW_POOL_LABELS[key]} (Untagged)`
+                          : SLIDESHOW_POOL_LABELS[key];
                       return (
                         <button
                           key={key}
@@ -753,9 +864,7 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                             >
                               {checked && <Check size={12} strokeWidth={3} />}
                             </span>
-                            <span className="truncate font-medium">
-                              {SLIDESHOW_POOL_LABELS[key]}
-                            </span>
+                            <span className="truncate font-medium">{poolLabel}</span>
                           </span>
                           <span className="shrink-0 text-[11px] text-white/50 tabular-nums">
                             {poolCounts[key]}
@@ -765,6 +874,51 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                     }
                   )}
                 </div>
+
+                {namedAlbums.length > 0 && (
+                  <div className="mt-4 border-t border-white/10 pt-3.5">
+                    <div className="text-xs font-medium text-white/85">Custom Albums</div>
+                    <p className="mt-0.5 text-[11px] text-white/50">
+                      Toggle seasonal or event albums independently from untagged Local Photos &amp; Custom URLs
+                    </p>
+                    <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                      {namedAlbums.map((album) => {
+                        const checked = customAlbumPools[album.key] !== false;
+                        return (
+                          <button
+                            key={album.key}
+                            type="button"
+                            role="checkbox"
+                            aria-checked={checked}
+                            onClick={() => onToggleCustomAlbumPool(album.key)}
+                            className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
+                              checked
+                                ? 'border-white/35 bg-white/12 text-white'
+                                : 'border-white/10 bg-black/25 text-white/60 hover:bg-white/5'
+                            }`}
+                          >
+                            <span className="flex min-w-0 flex-1 items-center gap-2">
+                              <span
+                                aria-hidden="true"
+                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                  checked
+                                    ? 'border-white bg-white text-[#07080A]'
+                                    : 'border-white/35 bg-transparent'
+                                }`}
+                              >
+                                {checked && <Check size={12} strokeWidth={3} />}
+                              </span>
+                              <span className="truncate font-medium">{album.label}</span>
+                            </span>
+                            <span className="shrink-0 text-[11px] text-white/50 tabular-nums">
+                              {album.count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -830,6 +984,21 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                   </div>
                 </div>
 
+                <div className="mt-3 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                  <input
+                    type="text"
+                    value={localAlbumInput}
+                    onChange={(e) => setLocalAlbumInput(e.target.value)}
+                    maxLength={48}
+                    placeholder="Album (optional, e.g. Autumn, Holiday)"
+                    aria-label="Local photos album name"
+                    className="min-h-[40px] flex-1 rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none sm:max-w-xs"
+                  />
+                  <p className="text-[11px] text-white/50">
+                    Optional album tag groups photos under Slideshow &amp; Pools (also pre-fills Phone QR).
+                  </p>
+                </div>
+
                 {photoQrNotice && (
                   <p className="mt-2.5 text-xs text-emerald-300">{photoQrNotice}</p>
                 )}
@@ -869,16 +1038,20 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                     setUrlError('Enter a valid http:// or https:// image URL.');
                     return;
                   }
+                  const cleanAlbum = normalizeAlbumName(urlAlbumInput);
+                  const albumKey = getAlbumPoolKey(cleanAlbum);
                   setUrlError(null);
                   onAddCustomUrl(
                     trimmed,
                     titleInput.trim() || 'Custom Backdrop',
-                    creatorInput.trim() || 'Web Image'
+                    creatorInput.trim() || 'Web Image',
+                    cleanAlbum || undefined
                   );
                   setUrlInput('');
                   setTitleInput('');
                   setCreatorInput('');
-                  setBrowseFilter('custom-urls');
+                  setUrlAlbumInput('');
+                  setBrowseFilter(albumKey ? `album:${albumKey}` : 'custom-urls');
                   setSectionTab('images');
                 }}
                 className="space-y-3 rounded-2xl border border-white/12 bg-white/[0.04] p-4"
@@ -930,11 +1103,12 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                   <p className="text-xs text-emerald-300">{urlPasteNotice}</p>
                 )}
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <input
                     type="text"
                     value={titleInput}
                     onChange={(e) => setTitleInput(e.target.value)}
+                    maxLength={80}
                     placeholder="Title (optional)"
                     aria-label="Custom image title"
                     className="min-h-[40px] rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
@@ -943,8 +1117,18 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                     type="text"
                     value={creatorInput}
                     onChange={(e) => setCreatorInput(e.target.value)}
-                    placeholder="Creator / Album (optional)"
-                    aria-label="Custom image creator"
+                    maxLength={64}
+                    placeholder="Author (optional)"
+                    aria-label="Custom image author"
+                    className="min-h-[40px] rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={urlAlbumInput}
+                    onChange={(e) => setUrlAlbumInput(e.target.value)}
+                    maxLength={48}
+                    placeholder="Album (optional, e.g. Autumn)"
+                    aria-label="Custom image album"
                     className="min-h-[40px] rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
                   />
                 </div>
@@ -1107,9 +1291,11 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                       : editingWallpaper.title}
                   </p>
                   <p className="truncate text-[11px] text-white/55">
-                    {(editingWallpaper.sourceType === 'local-album' ||
-                      editingWallpaper.sourceType === 'custom-urls')
-                      ? editCreator || editingWallpaper.creator
+                    {editingWallpaper.sourceType === 'local-album' ||
+                    editingWallpaper.sourceType === 'custom-urls'
+                      ? `${editCreator || editingWallpaper.creator}${
+                          editAlbum.trim() ? ` · ${editAlbum.trim()}` : ''
+                        }`
                       : editingWallpaper.creator}
                   </p>
                 </div>
@@ -1150,6 +1336,7 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                         type="text"
                         value={editTitle}
                         onChange={(e) => setEditTitle(e.target.value)}
+                        maxLength={80}
                         placeholder="Title"
                         className="min-h-[38px] w-full rounded-xl border border-white/15 bg-black/45 px-3 text-xs text-white placeholder:text-white/40 focus:border-white/40 focus:outline-none"
                       />
@@ -1159,14 +1346,32 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                         htmlFor="edit-bg-creator"
                         className="mb-1 block text-[11px] font-medium text-white/65"
                       >
-                        Creator / Album
+                        Author
                       </label>
                       <input
                         id="edit-bg-creator"
                         type="text"
                         value={editCreator}
                         onChange={(e) => setEditCreator(e.target.value)}
-                        placeholder="Creator / Album"
+                        maxLength={64}
+                        placeholder="Author"
+                        className="min-h-[38px] w-full rounded-xl border border-white/15 bg-black/45 px-3 text-xs text-white placeholder:text-white/40 focus:border-white/40 focus:outline-none"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label
+                        htmlFor="edit-bg-album"
+                        className="mb-1 block text-[11px] font-medium text-white/65"
+                      >
+                        Album (optional)
+                      </label>
+                      <input
+                        id="edit-bg-album"
+                        type="text"
+                        value={editAlbum}
+                        onChange={(e) => setEditAlbum(e.target.value)}
+                        maxLength={48}
+                        placeholder="e.g. Autumn, Holiday (leave blank for untagged)"
                         className="min-h-[38px] w-full rounded-xl border border-white/15 bg-black/45 px-3 text-xs text-white placeholder:text-white/40 focus:border-white/40 focus:outline-none"
                       />
                     </div>
@@ -1218,11 +1423,15 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
       {showUrlQrModal && (
         <QrPasteModal
           fieldLabel="Custom Wallpaper Image URL"
-          onReceiveUrl={(receivedUrl) => {
+          showBackdropFields
+          onReceiveUrl={(receivedUrl, meta) => {
             setUrlInput(receivedUrl);
+            if (meta?.title) setTitleInput(meta.title);
+            if (meta?.author) setCreatorInput(meta.author);
+            if (meta?.album) setUrlAlbumInput(meta.album);
             setUrlError(null);
             setUrlPasteNotice(
-              'Pasted from phone — review the URL and select Add Image URL to save.'
+              'Pasted from phone — review the fields and select Add Image URL to save.'
             );
             requestAnimationFrame(() =>
               customUrlAddBtnRef.current?.focus({ preventScroll: true })
@@ -1244,6 +1453,7 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
 
       {showPhotoQrModal && (
         <QrPhotoUploadModal
+          defaultAlbum={localAlbumInput}
           onUploadFiles={onUploadFiles}
           onClose={(count) => {
             setShowPhotoQrModal(false);
@@ -1303,8 +1513,13 @@ export const QrDetailModal: React.FC<QrDetailModalProps> = ({
         <h3 className="font-display mt-4 text-lg font-semibold text-white">
           {wallpaper.title}
         </h3>
-        {wallpaper.creator && (
-          <p className="mt-1 text-sm text-white/70">{wallpaper.creator}</p>
+        {(wallpaper.creator || wallpaper.album) && (
+          <p className="mt-1 text-sm text-white/70">
+            {wallpaper.creator}
+            {wallpaper.album
+              ? `${wallpaper.creator ? ' · ' : ''}Album: ${wallpaper.album}`
+              : ''}
+          </p>
         )}
         <p className="mt-2 break-all text-xs text-white/45">{wallpaper.sourceUrl}</p>
         {isHttp && (

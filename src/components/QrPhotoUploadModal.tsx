@@ -9,18 +9,26 @@ import {
   startAndroidQrPhotoUploadSession,
   stopAndroidQrPhotoUploadSession,
 } from '../services/systemSettings';
+import {
+  LocalAlbumUploadMeta,
+  normalizeAlbumName,
+  sanitizeWallpaperText,
+} from '../utils/albumStorage';
 import { QrCodeSvg } from './QrCodeSvg';
 
 interface QrPhotoUploadModalProps {
-  onUploadFiles: (files: FileList | File[]) => Promise<void>;
+  defaultAlbum?: string;
+  onUploadFiles: (files: FileList | File[], meta?: LocalAlbumUploadMeta) => Promise<void>;
   onClose: (receivedCount: number) => void;
 }
 
 export const QrPhotoUploadModal: React.FC<QrPhotoUploadModalProps> = ({
+  defaultAlbum = '',
   onUploadFiles,
   onClose,
 }) => {
   const isNative = isNativeAndroidPlatform();
+  const normalizedDefaultAlbum = normalizeAlbumName(defaultAlbum);
   const [session, setSession] = useState<QrPasteSessionInfo | null>(null);
   const [loading, setLoading] = useState<boolean>(isNative);
   const [error, setError] = useState<string | null>(null);
@@ -46,7 +54,7 @@ export const QrPhotoUploadModal: React.FC<QrPhotoUploadModalProps> = ({
     setError(null);
     activeTokenRef.current = null;
     try {
-      const next = await startAndroidQrPhotoUploadSession();
+      const next = await startAndroidQrPhotoUploadSession(normalizedDefaultAlbum);
       activeTokenRef.current = next.token;
       setSession(next);
     } catch (err) {
@@ -59,7 +67,7 @@ export const QrPhotoUploadModal: React.FC<QrPhotoUploadModalProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [isNative]);
+  }, [isNative, normalizedDefaultAlbum]);
 
   useEffect(() => {
     const onSubBack = (e: Event) => {
@@ -92,11 +100,22 @@ export const QrPhotoUploadModal: React.FC<QrPhotoUploadModalProps> = ({
           const file = new File([blob], payload.fileName || 'Phone Photo.jpg', {
             type: payload.mimeType || blob.type || 'image/jpeg',
           });
-          await onUploadRef.current([file]);
+          const title = sanitizeWallpaperText(payload.title, 80);
+          const author = sanitizeWallpaperText(payload.author, 64);
+          const album =
+            typeof payload.album === 'string'
+              ? normalizeAlbumName(payload.album)
+              : normalizedDefaultAlbum;
+
+          await onUploadRef.current([file], {
+            title: title || undefined,
+            author: author || undefined,
+            album: album || undefined,
+          });
           receivedCountRef.current += 1;
           if (!disposed) {
             setReceivedCount(receivedCountRef.current);
-            setLastFileName(payload.fileName || 'Phone Photo');
+            setLastFileName(title || payload.fileName || 'Phone Photo');
           }
         } catch {
           if (!disposed) {
@@ -125,7 +144,7 @@ export const QrPhotoUploadModal: React.FC<QrPhotoUploadModalProps> = ({
       activeTokenRef.current = null;
       void stopAndroidQrPhotoUploadSession();
     };
-  }, [isNative, startSession]);
+  }, [isNative, normalizedDefaultAlbum, startSession]);
 
   return (
     <div
@@ -167,7 +186,8 @@ export const QrPhotoUploadModal: React.FC<QrPhotoUploadModalProps> = ({
             </div>
             <p className="text-xs leading-relaxed text-white/70">
               When running on your TV, scanning this QR code opens a temporary upload page on your
-              phone over home Wi-Fi so you can send photos directly to your TV&apos;s Local Album.
+              phone over home Wi-Fi where you can pick photos and enter optional Title, Author, and
+              Album details before sending them to your TV.
             </p>
             <p className="text-xs text-white/55">
               In this browser preview, use Select Photos or Select Folder directly.
@@ -194,9 +214,14 @@ export const QrPhotoUploadModal: React.FC<QrPhotoUploadModalProps> = ({
           <div className="mt-4 flex flex-col items-center rounded-2xl border border-white/12 bg-white/[0.04] p-4 text-center">
             <QrCodeSvg value={session.url} size={184} />
             <p className="mt-3 text-xs leading-relaxed text-white/80">
-              Scan with your phone&apos;s camera on the same Wi-Fi, choose photos, and tap{' '}
-              <span className="font-semibold text-white">Upload to TV</span>.
+              Scan with your phone&apos;s camera on the same Wi-Fi, choose photos, optionally add
+              Title, Author &amp; Album, and tap <span className="font-semibold text-white">Upload to TV</span>.
             </p>
+            {normalizedDefaultAlbum && (
+              <p className="mt-1.5 text-[11px] text-white/65">
+                Pre-filled album: <span className="font-medium text-white">{normalizedDefaultAlbum}</span>
+              </p>
+            )}
             <p className="mt-2 break-all text-[11px] text-white/45">{session.url}</p>
 
             {(receivedCount > 0 || importing || error) && (
@@ -236,7 +261,7 @@ export const QrPhotoUploadModal: React.FC<QrPhotoUploadModalProps> = ({
             onClick={handleClose}
             className="min-h-[44px] shrink-0 whitespace-nowrap rounded-xl bg-white px-5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
           >
-            {receivedCount > 0 ? 'Done' : isNative ? 'Close' : 'Close'}
+            {receivedCount > 0 ? 'Done' : 'Close'}
           </button>
         </div>
       </div>

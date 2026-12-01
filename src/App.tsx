@@ -29,8 +29,12 @@ import {
 } from './types/launcher';
 import {
   clearLocalAlbumPhotos,
+  getAlbumPoolKey,
   loadLocalAlbumWallpapers,
+  LocalAlbumUploadMeta,
+  normalizeAlbumName,
   removeLocalAlbumPhoto,
+  sanitizeWallpaperText,
   saveLocalAlbumFiles,
   updateLocalAlbumMetadata,
 } from './utils/albumStorage';
@@ -200,6 +204,7 @@ function activateTextInputEdit(el: HTMLInputElement | HTMLTextAreaElement): void
   requestAnimationFrame(() => {
     el.readOnly = false;
     el.dataset.tvTextEditing = 'true';
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
     el.focus({ preventScroll: true });
     try {
       const len = el.value.length;
@@ -412,6 +417,19 @@ export default function App() {
   const nativeRefreshInFlightRef = useRef(false);
   const [settings, setSettings] = useState<LauncherSettings>(() => {
     const stored = readJsonStorage<Partial<LauncherSettings>>(STORAGE_KEYS.settings, {});
+    const rawCustomAlbumPools =
+      stored.customAlbumPools &&
+      typeof stored.customAlbumPools === 'object' &&
+      !Array.isArray(stored.customAlbumPools)
+        ? stored.customAlbumPools
+        : {};
+    const customAlbumPools: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(rawCustomAlbumPools)) {
+      const cleanKey = getAlbumPoolKey(k);
+      if (cleanKey && typeof v === 'boolean') {
+        customAlbumPools[cleanKey] = v;
+      }
+    }
     return {
       ...DEFAULT_SETTINGS,
       ...stored,
@@ -419,6 +437,7 @@ export default function App() {
         ...DEFAULT_SLIDESHOW_POOLS,
         ...(stored.slideshowPools ?? {}),
       },
+      customAlbumPools,
       wallpaperWeatherTags: stored.wallpaperWeatherTags ?? {},
       hiddenWallpaperIds: Array.isArray(stored.hiddenWallpaperIds)
         ? stored.hiddenWallpaperIds.filter((id): id is string => typeof id === 'string')
@@ -460,6 +479,12 @@ export default function App() {
       if (!safeImg) return false;
       item.imageUrl = safeImg;
       item.sourceUrl = isSafeHttpUrl(item.sourceUrl) ? item.sourceUrl : safeImg;
+      const cleanAlbum = normalizeAlbumName(item.album);
+      if (cleanAlbum) {
+        item.album = cleanAlbum;
+      } else {
+        delete item.album;
+      }
       return true;
     })
   );
@@ -802,11 +827,24 @@ export default function App() {
 
   const { activeSlideshowPool, usedWeatherFallback } = useMemo(() => {
     const pools = settings.slideshowPools;
+    const customAlbums = settings.customAlbumPools;
     const curatedMatches = visibleCuratedWallpapers.filter(
       (item) => item.category && pools[item.category]
     );
-    const localMatches = pools['local-album'] ? localWallpapers : [];
-    const customMatches = pools['custom-urls'] ? customUrlWallpapers : [];
+    const localMatches = localWallpapers.filter((item) => {
+      const albumKey = getAlbumPoolKey(item.album);
+      if (albumKey) {
+        return customAlbums[albumKey] !== false;
+      }
+      return Boolean(pools['local-album']);
+    });
+    const customMatches = customUrlWallpapers.filter((item) => {
+      const albumKey = getAlbumPoolKey(item.album);
+      if (albumKey) {
+        return customAlbums[albumKey] !== false;
+      }
+      return Boolean(pools['custom-urls']);
+    });
     const combined = [...curatedMatches, ...localMatches, ...customMatches];
     const fallbackPool =
       allWallpapers.length > 0 ? allWallpapers : CURATED_WALLPAPERS;
@@ -826,6 +864,7 @@ export default function App() {
     };
   }, [
     settings.slideshowPools,
+    settings.customAlbumPools,
     settings.syncBackgroundToWeather,
     settings.wallpaperWeatherTags,
     visibleCuratedWallpapers,
@@ -1632,6 +1671,7 @@ export default function App() {
   const enterHoldTimerRef = useRef<number | null>(null);
   const enterDidHoldRef = useRef(false);
   const enterHeldActiveRef = useRef(false);
+  const pendingModalTextEditRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const handleDirectionRef = useRef(handleDirection);
   handleDirectionRef.current = handleDirection;
   const handleBackRef = useRef(handleBack);
@@ -1750,6 +1790,7 @@ export default function App() {
         handleDirectionRef.current('right');
       } else if (isOkRemoteKey(e)) {
         if (tag === 'SELECT') return;
+        if (isActivelyEditingTextInput) return;
         e.preventDefault();
         if (e.repeat) {
           return;
@@ -1759,6 +1800,19 @@ export default function App() {
           if (performance.now() < suppressOkLaunchUntilRef.current) {
             return;
           }
+          const dialog = getActiveDialog();
+          const active = document.activeElement as HTMLElement | null;
+          const modalTarget =
+            active && dialog?.contains(active)
+              ? active
+              : dialog
+              ? getDialogFocusables(dialog)[0] ?? null
+              : null;
+          if (isDialogTextInput(modalTarget)) {
+            pendingModalTextEditRef.current = modalTarget;
+            return;
+          }
+          pendingModalTextEditRef.current = null;
           handleOkTapRef.current();
           return;
         }
@@ -1789,6 +1843,15 @@ export default function App() {
 
     const onKeyUp = (e: KeyboardEvent) => {
       if (!isOkRemoteKey(e)) return;
+      const pendingEditInput = pendingModalTextEditRef.current;
+      pendingModalTextEditRef.current = null;
+      if (pendingEditInput) {
+        e.preventDefault();
+        if (pendingEditInput.isConnected) {
+          activateTextInputEdit(pendingEditInput);
+        }
+        return;
+      }
       const targetEl = e.target as HTMLElement | null;
       const tag = targetEl?.tagName;
       const isActivelyEditingTextInput =
@@ -2296,6 +2359,7 @@ export default function App() {
           activeWallpaperId={activeWallpaper.id}
           slideshowIntervalSec={settings.slideshowIntervalSec}
           slideshowPools={settings.slideshowPools}
+          customAlbumPools={settings.customAlbumPools}
           syncBackgroundToWeather={settings.syncBackgroundToWeather}
           activeWeatherTag={activeWeatherTag}
           weatherTagsMap={settings.wallpaperWeatherTags}
@@ -2312,6 +2376,15 @@ export default function App() {
               },
             }))
           }
+          onToggleCustomAlbumPool={(albumKey: string) =>
+            setSettings((s) => ({
+              ...s,
+              customAlbumPools: {
+                ...s.customAlbumPools,
+                [albumKey]: s.customAlbumPools[albumKey] === false,
+              },
+            }))
+          }
           onToggleSyncWeather={() =>
             setSettings((s) => ({
               ...s,
@@ -2324,14 +2397,29 @@ export default function App() {
             setSettings((s) => ({ ...s, hiddenWallpaperIds: [] }))
           }
           onSelectWallpaper={(id) => setActiveWallpaperId(id)}
-          onUploadFiles={async (files) => {
-            const added = await saveLocalAlbumFiles(files);
+          onUploadFiles={async (files, meta?: LocalAlbumUploadMeta) => {
+            const added = await saveLocalAlbumFiles(files, meta);
             if (added.length > 0) {
               setLocalWallpapers((prev) => [...prev, ...added]);
-              setSettings((s) => ({
-                ...s,
-                slideshowPools: { ...s.slideshowPools, 'local-album': true },
-              }));
+              setSettings((s) => {
+                const nextCustom = { ...s.customAlbumPools };
+                let hasUntagged = false;
+                for (const item of added) {
+                  const key = getAlbumPoolKey(item.album);
+                  if (key) {
+                    nextCustom[key] = nextCustom[key] ?? true;
+                  } else {
+                    hasUntagged = true;
+                  }
+                }
+                return {
+                  ...s,
+                  customAlbumPools: nextCustom,
+                  slideshowPools: hasUntagged
+                    ? { ...s.slideshowPools, 'local-album': true }
+                    : s.slideshowPools,
+                };
+              });
               setActiveWallpaperId(added[0].id);
             }
           }}
@@ -2359,12 +2447,17 @@ export default function App() {
             await clearLocalAlbumPhotos();
             setLocalWallpapers([]);
           }}
-          onAddCustomUrl={(url, title, creator) => {
+          onAddCustomUrl={(url, title, creator, album) => {
             if (!isSafeHttpUrl(url)) return;
+            const cleanTitle = sanitizeWallpaperText(title, 80) || 'Custom Backdrop';
+            const cleanCreator = sanitizeWallpaperText(creator, 64) || 'Web Image';
+            const cleanAlbum = normalizeAlbumName(album);
+            const albumKey = getAlbumPoolKey(cleanAlbum);
             const item: WallpaperItem = {
               id: `url-${Date.now()}`,
-              title,
-              creator,
+              title: cleanTitle,
+              creator: cleanCreator,
+              ...(cleanAlbum ? { album: cleanAlbum } : {}),
               sourceUrl: url,
               imageUrl: url,
               sourceType: 'custom-urls',
@@ -2373,7 +2466,15 @@ export default function App() {
             setCustomUrlWallpapers((prev) => [...prev, item]);
             setSettings((s) => ({
               ...s,
-              slideshowPools: { ...s.slideshowPools, 'custom-urls': true },
+              customAlbumPools: albumKey
+                ? {
+                    ...s.customAlbumPools,
+                    [albumKey]: s.customAlbumPools[albumKey] ?? true,
+                  }
+                : s.customAlbumPools,
+              slideshowPools: albumKey
+                ? s.slideshowPools
+                : { ...s.slideshowPools, 'custom-urls': true },
             }));
             setActiveWallpaperId(item.id);
           }}
@@ -2387,17 +2488,59 @@ export default function App() {
           onChangeSlideshowInterval={(sec) =>
             setSettings((s) => ({ ...s, slideshowIntervalSec: sec }))
           }
-          onUpdateWallpaperMeta={(id, title, creator) => {
+          onUpdateWallpaperMeta={(id, title, creator, album) => {
+            const cleanTitle = sanitizeWallpaperText(title, 80);
+            const cleanCreator = sanitizeWallpaperText(creator, 64);
+            const cleanAlbum = normalizeAlbumName(album);
+            const nextAlbumKey = getAlbumPoolKey(cleanAlbum);
+
             setLocalWallpapers((prev) => {
               if (!prev.some((w) => w.id === id)) return prev;
-              void updateLocalAlbumMetadata(id, title, creator);
-              return prev.map((w) => (w.id === id ? { ...w, title, creator } : w));
+              const nextTitle = cleanTitle || 'Local Album Photo';
+              const nextCreator = cleanCreator || 'Device Album';
+              void updateLocalAlbumMetadata(id, nextTitle, nextCreator, cleanAlbum);
+              return prev.map((w) => {
+                if (w.id !== id) return w;
+                const updated: WallpaperItem = { ...w, title: nextTitle, creator: nextCreator };
+                if (cleanAlbum) {
+                  updated.album = cleanAlbum;
+                } else {
+                  delete updated.album;
+                }
+                return updated;
+              });
             });
             setCustomUrlWallpapers((prev) =>
               prev.some((w) => w.id === id)
-                ? prev.map((w) => (w.id === id ? { ...w, title, creator } : w))
+                ? prev.map((w) => {
+                    if (w.id !== id) return w;
+                    const updated: WallpaperItem = {
+                      ...w,
+                      title: cleanTitle || 'Custom Backdrop',
+                      creator: cleanCreator || 'Web Image',
+                    };
+                    if (cleanAlbum) {
+                      updated.album = cleanAlbum;
+                    } else {
+                      delete updated.album;
+                    }
+                    return updated;
+                  })
                 : prev
             );
+            if (nextAlbumKey) {
+              setSettings((s) =>
+                s.customAlbumPools[nextAlbumKey] === undefined
+                  ? {
+                      ...s,
+                      customAlbumPools: {
+                        ...s.customAlbumPools,
+                        [nextAlbumKey]: true,
+                      },
+                    }
+                  : s
+              );
+            }
           }}
           onClose={() => setModal(null)}
         />

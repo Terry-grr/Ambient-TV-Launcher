@@ -22,8 +22,40 @@ interface StoredPhotoRecord {
   id: string;
   title: string;
   creator: string;
+  album?: string;
   blob: Blob;
   createdAt: number;
+}
+
+export interface LocalAlbumUploadMeta {
+  title?: string;
+  author?: string;
+  album?: string;
+}
+
+export function sanitizeWallpaperText(raw?: string, maxLen = 80): string {
+  if (typeof raw !== 'string') return '';
+  let out = '';
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code >= 32 && code !== 127) {
+      out += raw[i];
+    } else if (code === 9 || code === 10 || code === 13) {
+      out += ' ';
+    }
+  }
+  const collapsed = out.replace(/\s+/g, ' ').trim();
+  if (!collapsed) return '';
+  return collapsed.slice(0, maxLen).trim();
+}
+
+export function normalizeAlbumName(raw?: string): string {
+  return sanitizeWallpaperText(raw, 48);
+}
+
+export function getAlbumPoolKey(album?: string): string | null {
+  const normalized = normalizeAlbumName(album);
+  return normalized ? normalized.toLowerCase() : null;
 }
 
 function registerBlobUrl(id: string, blob: Blob): string {
@@ -58,7 +90,10 @@ function cleanFileName(name: string): string {
     .trim() || 'Local Album Photo';
 }
 
-export async function saveLocalAlbumFiles(files: FileList | File[]): Promise<WallpaperItem[]> {
+export async function saveLocalAlbumFiles(
+  files: FileList | File[],
+  meta?: LocalAlbumUploadMeta
+): Promise<WallpaperItem[]> {
   const imageFiles = Array.from(files).filter((file) =>
     ALLOWED_IMAGE_MIME_TYPES.has(file.type.toLowerCase())
   );
@@ -69,29 +104,40 @@ export async function saveLocalAlbumFiles(files: FileList | File[]): Promise<Wal
   const store = tx.objectStore(STORE_NAME);
   const createdItems: WallpaperItem[] = [];
 
-  for (const file of imageFiles) {
+  const metaTitle = sanitizeWallpaperText(meta?.title, 80);
+  const metaAuthor = sanitizeWallpaperText(meta?.author, 64);
+  const metaAlbum = normalizeAlbumName(meta?.album);
+
+  for (let idx = 0; idx < imageFiles.length; idx += 1) {
+    const file = imageFiles[idx];
     const id = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const relativeFolder =
       'webkitRelativePath' in file &&
       typeof file.webkitRelativePath === 'string' &&
       file.webkitRelativePath.includes('/')
-        ? file.webkitRelativePath.split('/')[0]
+        ? sanitizeWallpaperText(file.webkitRelativePath.split('/')[0], 64) || 'Device Album'
         : 'Device Album';
 
-    const title = cleanFileName(file.name);
-    const creator = relativeFolder;
+    const title = metaTitle
+      ? imageFiles.length === 1
+        ? metaTitle
+        : `${metaTitle} (${idx + 1})`
+      : sanitizeWallpaperText(cleanFileName(file.name), 80) || 'Local Album Photo';
+    const creator = metaAuthor || relativeFolder;
     const record: StoredPhotoRecord = {
       id,
       title,
       creator,
+      ...(metaAlbum ? { album: metaAlbum } : {}),
       blob: file,
-      createdAt: Date.now(),
+      createdAt: Date.now() + idx,
     };
     store.put(record);
     createdItems.push({
       id,
       title,
       creator,
+      ...(metaAlbum ? { album: metaAlbum } : {}),
       sourceUrl: `local-album://${encodeURIComponent(relativeFolder)}/${encodeURIComponent(file.name)}`,
       imageUrl: registerBlobUrl(id, file),
       sourceType: 'local-album',
@@ -118,14 +164,18 @@ export async function loadLocalAlbumWallpapers(): Promise<WallpaperItem[]> {
     });
 
     records.sort((a, b) => a.createdAt - b.createdAt);
-    return records.map((rec) => ({
-      id: rec.id,
-      title: rec.title,
-      creator: rec.creator,
-      sourceUrl: `local-album://${encodeURIComponent(rec.creator)}/${encodeURIComponent(rec.title)}`,
-      imageUrl: registerBlobUrl(rec.id, rec.blob),
-      sourceType: 'local-album' as const,
-    }));
+    return records.map((rec) => {
+      const album = normalizeAlbumName(rec.album);
+      return {
+        id: rec.id,
+        title: rec.title,
+        creator: rec.creator,
+        ...(album ? { album } : {}),
+        sourceUrl: `local-album://${encodeURIComponent(rec.creator)}/${encodeURIComponent(rec.title)}`,
+        imageUrl: registerBlobUrl(rec.id, rec.blob),
+        sourceType: 'local-album' as const,
+      };
+    });
   } catch {
     return [];
   }
@@ -149,8 +199,13 @@ export async function removeLocalAlbumPhoto(id: string): Promise<void> {
 export async function updateLocalAlbumMetadata(
   id: string,
   title: string,
-  creator: string
+  creator: string,
+  album?: string
 ): Promise<void> {
+  const cleanTitle = sanitizeWallpaperText(title, 80) || 'Local Album Photo';
+  const cleanCreator = sanitizeWallpaperText(creator, 64) || 'Device Album';
+  const cleanAlbum = normalizeAlbumName(album);
+
   const db = await openAlbumDb();
   const tx = db.transaction(STORE_NAME, 'readwrite');
   const store = tx.objectStore(STORE_NAME);
@@ -160,11 +215,17 @@ export async function updateLocalAlbumMetadata(
     req.onerror = () => reject(req.error);
   });
   if (existing) {
-    store.put({
+    const updated: StoredPhotoRecord = {
       ...existing,
-      title,
-      creator,
-    });
+      title: cleanTitle,
+      creator: cleanCreator,
+    };
+    if (cleanAlbum) {
+      updated.album = cleanAlbum;
+    } else {
+      delete updated.album;
+    }
+    store.put(updated);
   }
   await new Promise<void>((resolve, reject) => {
     tx.oncomplete = () => resolve();

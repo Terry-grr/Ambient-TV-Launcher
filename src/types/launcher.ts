@@ -21,7 +21,7 @@ export type CuratedCategory =
   | 'geometric';
 export type WallpaperSourceMode = 'curated' | 'local-album' | 'custom-urls';
 export type SlideshowPoolKey = CuratedCategory | 'local-album' | 'custom-urls';
-export type AlbumBrowseFilter = 'all' | SlideshowPoolKey;
+export type AlbumBrowseFilter = 'all' | SlideshowPoolKey | `album:${string}`;
 export type WeatherTag =
   | 'none'
   | 'clear'
@@ -56,6 +56,7 @@ export interface WallpaperItem {
   imageUrl: string;
   sourceType: WallpaperSourceMode;
   category?: CuratedCategory;
+  album?: string;
   weatherTags?: WeatherTag[];
   cropScale?: number;
 }
@@ -180,6 +181,7 @@ export interface LauncherSettings {
   ferrofluidIntensity: FerrofluidIntensity;
   slideshowIntervalSec: number; // -1 = indefinite (manual only), 0 = off, 20, 45, 90, 120, 180, 240
   slideshowPools: Record<SlideshowPoolKey, boolean>;
+  customAlbumPools: Record<string, boolean>;
   syncBackgroundToWeather: boolean;
   wallpaperWeatherTags: Record<string, WeatherTag[]>;
   hiddenWallpaperIds: string[];

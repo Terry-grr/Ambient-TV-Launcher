@@ -44,14 +44,19 @@ interface TvSystemSettingsPlugin {
     enabled: boolean;
   }>;
   showSoftInput(options?: { xRatio?: number; yRatio?: number }): Promise<void>;
-  startQrPasteSession(options: { fieldLabel?: string }): Promise<{
+  startQrPasteSession(options: {
+    fieldLabel?: string;
+    includeBackdropMeta?: boolean;
+  }): Promise<{
     url: string;
     token: string;
     ip: string;
     port: number;
   }>;
   stopQrPasteSession(): Promise<void>;
-  startQrPhotoUploadSession(): Promise<{
+  startQrPhotoUploadSession(options?: {
+    defaultAlbum?: string;
+  }): Promise<{
     url: string;
     token: string;
     ip: string;
@@ -61,16 +66,11 @@ interface TvSystemSettingsPlugin {
   consumeQrUploadedFile(options: { filePath: string }): Promise<void>;
   addListener(
     eventName: 'qrPasteReceived',
-    listenerFunc: (event: { token: string; url: string }) => void
+    listenerFunc: (event: QrPasteReceivedPayload) => void
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'qrPhotoUploaded',
-    listenerFunc: (event: {
-      token: string;
-      filePath: string;
-      fileName: string;
-      mimeType: string;
-    }) => void
+    listenerFunc: (event: QrUploadedPhotoPayload) => void
   ): Promise<PluginListenerHandle>;
 }
 
@@ -81,6 +81,14 @@ export interface QrPasteSessionInfo {
   token: string;
   ip: string;
   port: number;
+}
+
+export interface QrPasteReceivedPayload {
+  token: string;
+  url: string;
+  title?: string;
+  author?: string;
+  album?: string;
 }
 
 export interface SystemSettingsLaunchResult {
@@ -331,12 +339,16 @@ export async function showAndroidSoftKeyboardForElement(
 }
 
 export async function startAndroidQrPasteSession(
-  fieldLabel: string
+  fieldLabel: string,
+  includeBackdropMeta = false
 ): Promise<QrPasteSessionInfo> {
   if (!Capacitor.isNativePlatform()) {
     throw new Error('Phone QR Paste local Wi-Fi server runs in the Android TV app.');
   }
-  return await TvSystemSettings.startQrPasteSession({ fieldLabel });
+  return await TvSystemSettings.startQrPasteSession({
+    fieldLabel,
+    includeBackdropMeta,
+  });
 }
 
 export async function stopAndroidQrPasteSession(): Promise<void> {
@@ -349,7 +361,7 @@ export async function stopAndroidQrPasteSession(): Promise<void> {
 }
 
 export async function addAndroidQrPasteListener(
-  onReceive: (payload: { token: string; url: string }) => void
+  onReceive: (payload: QrPasteReceivedPayload) => void
 ): Promise<() => void> {
   if (!Capacitor.isNativePlatform()) {
     return () => {};
@@ -369,13 +381,20 @@ export interface QrUploadedPhotoPayload {
   filePath: string;
   fileName: string;
   mimeType: string;
+  title?: string;
+  author?: string;
+  album?: string;
 }
 
-export async function startAndroidQrPhotoUploadSession(): Promise<QrPasteSessionInfo> {
+export async function startAndroidQrPhotoUploadSession(
+  defaultAlbum?: string
+): Promise<QrPasteSessionInfo> {
   if (!Capacitor.isNativePlatform()) {
     throw new Error('Phone QR Photo Upload local Wi-Fi server runs in the Android TV app.');
   }
-  return await TvSystemSettings.startQrPhotoUploadSession();
+  return await TvSystemSettings.startQrPhotoUploadSession(
+    defaultAlbum ? { defaultAlbum } : undefined
+  );
 }
 
 export async function stopAndroidQrPhotoUploadSession(): Promise<void> {

@@ -957,8 +957,8 @@ public class TvSystemSettingsPlugin extends Plugin {
                     webView.getWidth() > 0 &&
                     webView.getHeight() > 0
                 ) {
-                    float tapX = (float) (rawX * webView.getWidth());
-                    float tapY = (float) (rawY * webView.getHeight());
+                    float tapX = Math.max(1f, Math.min(webView.getWidth() - 2f, (float) (rawX * webView.getWidth())));
+                    float tapY = Math.max(1f, Math.min(webView.getHeight() - 2f, (float) (rawY * webView.getHeight())));
                     long downTime = SystemClock.uptimeMillis();
                     MotionEvent down = MotionEvent.obtain(
                         downTime,
@@ -971,7 +971,7 @@ public class TvSystemSettingsPlugin extends Plugin {
                     down.setSource(InputDevice.SOURCE_TOUCHSCREEN);
                     MotionEvent up = MotionEvent.obtain(
                         downTime,
-                        downTime + 8,
+                        downTime + 25,
                         MotionEvent.ACTION_UP,
                         tapX,
                         tapY,
@@ -982,20 +982,12 @@ public class TvSystemSettingsPlugin extends Plugin {
                     webView.dispatchTouchEvent(up);
                     down.recycle();
                     up.recycle();
-                }
-
-                webView.postDelayed(() -> {
-                    try {
-                        webView.requestFocus();
-                        InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
-                        if (imm != null) {
-                            imm.restartInput(webView);
-                            imm.showSoftInput(webView, 0);
-                        }
-                    } catch (Throwable ignored) {
-                        // Ignore OEM IME quirks
+                } else {
+                    InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.showSoftInput(webView, 0);
                     }
-                }, 90L);
+                }
             } catch (Throwable ignored) {
                 // Ignore OEM IME quirks
             }
@@ -1099,9 +1091,40 @@ public class TvSystemSettingsPlugin extends Plugin {
         return out.toString();
     }
 
-    private String buildQrMobilePageHtml(String label, String token) {
+    private static String sanitizeUploadMetaText(String raw, int maxLen) {
+        if (raw == null || raw.trim().isEmpty()) return "";
+        StringBuilder clean = new StringBuilder();
+        boolean prevSpace = true;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == 9 || c == 10 || c == 13 || c == ' ') {
+                if (!prevSpace) {
+                    clean.append(' ');
+                    prevSpace = true;
+                }
+            } else if (c >= 32 && c != 127) {
+                clean.append(c);
+                prevSpace = false;
+            }
+            if (clean.length() >= maxLen) break;
+        }
+        String out = clean.toString().trim();
+        if (out.length() > maxLen) {
+            out = out.substring(0, maxLen).trim();
+        }
+        return out;
+    }
+
+    private String buildQrMobilePageHtml(String label, String token, boolean includeBackdropMeta) {
         String safeLabel = escapeHtmlText(label);
         String safePath = "/p/" + escapeHtmlText(token);
+        String extraFieldsHtml = includeBackdropMeta
+            ? "<div class=\\"fields\\">"
+              + "<input id=\\"mt\\" class=\\"field\\" type=\\"text\\" maxlength=\\"80\\" placeholder=\\"Title (optional)\\" aria-label=\\"Title\\">"
+              + "<input id=\\"ma\\" class=\\"field\\" type=\\"text\\" maxlength=\\"64\\" placeholder=\\"Author (optional)\\" aria-label=\\"Author\\">"
+              + "<input id=\\"mb\\" class=\\"field\\" type=\\"text\\" maxlength=\\"48\\" placeholder=\\"Album (optional, e.g. Autumn)\\" aria-label=\\"Album\\">"
+              + "</div>"
+            : "";
         return "<!doctype html><html lang=\\"en\\"><head>"
             + "<meta charset=\\"utf-8\\">"
             + "<meta name=\\"viewport\\" content=\\"width=device-width,initial-scale=1\\">"
@@ -1112,6 +1135,8 @@ public class TvSystemSettingsPlugin extends Plugin {
             + "h1{margin:0 0 6px;font-size:20px;font-weight:600;}"
             + "p{margin:0 0 14px;font-size:14px;line-height:1.45;color:rgba(248,250,252,.72);}"
             + "textarea{width:100%;min-height:108px;box-sizing:border-box;border-radius:12px;border:1px solid rgba(255,255,255,.22);background:#07080A;color:#fff;padding:12px;font-size:15px;resize:vertical;}"
+            + ".fields{display:flex;flex-direction:column;gap:8px;margin-top:10px;}"
+            + ".field{width:100%;min-height:42px;box-sizing:border-box;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:#07080A;color:#fff;padding:10px 12px;font-size:14px;}"
             + ".row{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;}"
             + "button{flex:1;min-height:46px;border-radius:12px;border:none;font-size:15px;font-weight:600;cursor:pointer;padding:10px 14px;}"
             + ".secondary{background:rgba(255,255,255,.1);color:#fff;border:1px solid rgba(255,255,255,.18);}"
@@ -1124,6 +1149,7 @@ public class TvSystemSettingsPlugin extends Plugin {
             + "<p>Paste the <strong>" + safeLabel + "</strong> below and tap Send to fill it on your TV.</p>"
             + "<form id=\\"f\\">"
             + "<textarea id=\\"u\\" placeholder=\\"https://...\\" autocapitalize=\\"off\\" autocomplete=\\"off\\" spellcheck=\\"false\\" required></textarea>"
+            + extraFieldsHtml
             + "<div class=\\"row\\">"
             + "<button type=\\"button\\" id=\\"pb\\" class=\\"secondary\\">Paste Clipboard</button>"
             + "<button type=\\"submit\\" id=\\"sb\\" class=\\"primary\\">Send to TV</button>"
@@ -1131,7 +1157,7 @@ public class TvSystemSettingsPlugin extends Plugin {
             + "<div id=\\"st\\" class=\\"status\\"></div>"
             + "</form></div>"
             + "<script>"
-            + "var u=document.getElementById('u'),st=document.getElementById('st'),pb=document.getElementById('pb'),sb=document.getElementById('sb');"
+            + "var u=document.getElementById('u'),mt=document.getElementById('mt'),ma=document.getElementById('ma'),mb=document.getElementById('mb'),st=document.getElementById('st'),pb=document.getElementById('pb'),sb=document.getElementById('sb');"
             + "function msg(t,c){st.className='status '+(c||'');st.textContent=t;}"
             + "pb.addEventListener('click',function(){"
             + "if(!navigator.clipboard||!navigator.clipboard.readText){msg('Tap the box above and choose Paste.','err');u.focus();return;}"
@@ -1142,9 +1168,10 @@ public class TvSystemSettingsPlugin extends Plugin {
             + "e.preventDefault();var val=(u.value||'').trim(),low=val.toLowerCase();"
             + "if((low.indexOf('https://')!==0&&low.indexOf('http://')!==0)||val.length<10||val.indexOf(' ')!==-1){msg('Enter a valid http:// or https:// URL.','err');return;}"
             + "sb.disabled=true;msg('Sending to TV...');"
-            + "fetch('" + safePath + "',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:val})})"
+            + "var bodyObj={url:val};if(mt)bodyObj.title=(mt.value||'').trim();if(ma)bodyObj.author=(ma.value||'').trim();if(mb)bodyObj.album=(mb.value||'').trim();"
+            + "fetch('" + safePath + "',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(bodyObj)})"
             + ".then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})"
-            + ".then(function(res){if(res.ok&&res.d&&res.d.ok){msg('Sent! You can close this page and review the URL on your TV.','ok');}"
+            + ".then(function(res){if(res.ok&&res.d&&res.d.ok){msg('Sent! You can close this page and review on your TV.','ok');}"
             + "else{sb.disabled=false;msg((res.d&&res.d.error)||'Could not send URL.','err');}})"
             + ".catch(function(){sb.disabled=false;msg('Connection lost. Check that you are on the same Wi-Fi.','err');});"
             + "});"
@@ -1163,7 +1190,7 @@ public class TvSystemSettingsPlugin extends Plugin {
         out.flush();
     }
 
-    private void handleQrSocketClient(Socket client, ServerSocket expectedSocket, String expectedToken, String label) {
+    private void handleQrSocketClient(Socket client, ServerSocket expectedSocket, String expectedToken, String label, boolean includeBackdropMeta) {
         try {
             client.setSoTimeout(5000);
             InputStream rawIn = new BufferedInputStream(client.getInputStream());
@@ -1214,7 +1241,7 @@ public class TvSystemSettingsPlugin extends Plugin {
                     writeHttpResponse(out, 410, "Gone", "text/plain; charset=utf-8", "QR session already completed.");
                     return;
                 }
-                writeHttpResponse(out, 200, "OK", "text/html; charset=utf-8", buildQrMobilePageHtml(label, expectedToken));
+                writeHttpResponse(out, 200, "OK", "text/html; charset=utf-8", buildQrMobilePageHtml(label, expectedToken, includeBackdropMeta));
                 return;
             }
 
@@ -1256,19 +1283,35 @@ public class TvSystemSettingsPlugin extends Plugin {
             String bodyStr = new String(bodyBytes, 0, readTotal, StandardCharsets.UTF_8);
 
             String submittedUrl = "";
+            String submittedTitle = "";
+            String submittedAuthor = "";
+            String submittedAlbum = "";
             if (contentType.contains("application/json")) {
                 try {
                     JSONObject obj = new JSONObject(bodyStr);
                     submittedUrl = obj.optString("url", "");
+                    if (includeBackdropMeta) {
+                        submittedTitle = obj.optString("title", "");
+                        submittedAuthor = obj.optString("author", "");
+                        submittedAlbum = obj.optString("album", "");
+                    }
                 } catch (Throwable ignored) {
                     submittedUrl = "";
                 }
             } else {
                 for (String pair : bodyStr.split("&")) {
                     int eq = pair.indexOf('=');
-                    if (eq > 0 && "url".equals(pair.substring(0, eq))) {
-                        submittedUrl = URLDecoder.decode(pair.substring(eq + 1), "UTF-8");
-                        break;
+                    if (eq <= 0) continue;
+                    String k = pair.substring(0, eq);
+                    String v = URLDecoder.decode(pair.substring(eq + 1), "UTF-8");
+                    if ("url".equals(k)) {
+                        submittedUrl = v;
+                    } else if (includeBackdropMeta && "title".equals(k)) {
+                        submittedTitle = v;
+                    } else if (includeBackdropMeta && "author".equals(k)) {
+                        submittedAuthor = v;
+                    } else if (includeBackdropMeta && "album".equals(k)) {
+                        submittedAlbum = v;
                     }
                 }
             }
@@ -1300,6 +1343,11 @@ public class TvSystemSettingsPlugin extends Plugin {
             JSObject eventData = new JSObject();
             eventData.put("token", expectedToken);
             eventData.put("url", finalUrl);
+            if (includeBackdropMeta) {
+                eventData.put("title", sanitizeUploadMetaText(submittedTitle, 80));
+                eventData.put("author", sanitizeUploadMetaText(submittedAuthor, 64));
+                eventData.put("album", sanitizeUploadMetaText(submittedAlbum, 48));
+            }
             notifyListeners("qrPasteReceived", eventData);
 
             synchronized (qrLock) {
@@ -1326,6 +1374,7 @@ public class TvSystemSettingsPlugin extends Plugin {
         final String cleanLabel = (rawLabel == null || rawLabel.trim().isEmpty())
             ? "URL"
             : rawLabel.trim().substring(0, Math.min(rawLabel.trim().length(), 48));
+        final boolean includeBackdropMeta = Boolean.TRUE.equals(call.getBoolean("includeBackdropMeta", false));
 
         InetAddress lanAddr = resolveLocalLanIpv4();
         if (lanAddr == null) {
@@ -1345,7 +1394,7 @@ public class TvSystemSettingsPlugin extends Plugin {
                 while (!Thread.currentThread().isInterrupted() && !server.isClosed()) {
                     try {
                         final Socket client = server.accept();
-                        Thread handler = new Thread(() -> handleQrSocketClient(client, server, token, cleanLabel));
+                        Thread handler = new Thread(() -> handleQrSocketClient(client, server, token, cleanLabel, includeBackdropMeta));
                         handler.setDaemon(true);
                         handler.start();
                     } catch (SocketTimeoutException ignored) {
@@ -1475,8 +1524,20 @@ public class TvSystemSettingsPlugin extends Plugin {
         return result;
     }
 
-    private String buildQrPhotoUploadPageHtml(String token) {
+    private String decodeHeaderMeta(String rawHeader, int maxLen) {
+        if (rawHeader == null || rawHeader.trim().isEmpty()) return "";
+        String decoded = rawHeader.trim();
+        try {
+            decoded = URLDecoder.decode(decoded, "UTF-8");
+        } catch (Throwable ignored) {
+            // Fall back to raw trimmed header
+        }
+        return sanitizeUploadMetaText(decoded, maxLen);
+    }
+
+    private String buildQrPhotoUploadPageHtml(String token, String defaultAlbum) {
         String safePath = "/upload/" + escapeHtmlText(token);
+        String safeDefaultAlbum = escapeHtmlText(defaultAlbum);
         return "<!doctype html><html lang=\\"en\\"><head>"
             + "<meta charset=\\"utf-8\\">"
             + "<meta name=\\"viewport\\" content=\\"width=device-width,initial-scale=1\\">"
@@ -1488,6 +1549,8 @@ public class TvSystemSettingsPlugin extends Plugin {
             + "p{margin:0 0 14px;font-size:14px;line-height:1.45;color:rgba(248,250,252,.72);}"
             + ".pick{display:flex;align-items:center;justify-content:center;min-height:56px;border-radius:14px;border:1px dashed rgba(255,255,255,.32);background:rgba(255,255,255,.06);color:#fff;font-size:15px;font-weight:600;cursor:pointer;padding:12px;text-align:center;}"
             + "input[type=file]{display:none;}"
+            + ".fields{display:flex;flex-direction:column;gap:8px;margin-top:12px;}"
+            + ".field{width:100%;min-height:42px;box-sizing:border-box;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:#07080A;color:#fff;padding:10px 12px;font-size:14px;}"
             + ".meta{margin-top:10px;font-size:13px;color:rgba(248,250,252,.78);}"
             + ".primary{margin-top:14px;width:100%;min-height:48px;border-radius:12px;border:none;background:#fff;color:#07080A;font-size:15px;font-weight:600;cursor:pointer;}"
             + ".primary:disabled{opacity:.5;cursor:default;}"
@@ -1496,15 +1559,20 @@ public class TvSystemSettingsPlugin extends Plugin {
             + "</style></head><body>"
             + "<div class=\\"card\\">"
             + "<h1>Upload Photos to Ambient TV</h1>"
-            + "<p>Pick one or more photos from your phone to add them directly to your TV&apos;s Local Album.</p>"
+            + "<p>Pick one or more photos from your phone and optionally label them before uploading.</p>"
             + "<label class=\\"pick\\" for=\\"pf\\">Choose Photos from Phone</label>"
             + "<input id=\\"pf\\" type=\\"file\\" accept=\\"image/*\\" multiple>"
             + "<div id=\\"pm\\" class=\\"meta\\">No photos selected yet.</div>"
+            + "<div class=\\"fields\\">"
+            + "<input id=\\"pt\\" class=\\"field\\" type=\\"text\\" maxlength=\\"80\\" placeholder=\\"Title (optional)\\" aria-label=\\"Title\\">"
+            + "<input id=\\"pa\\" class=\\"field\\" type=\\"text\\" maxlength=\\"64\\" placeholder=\\"Author (optional)\\" aria-label=\\"Author\\">"
+            + "<input id=\\"pb\\" class=\\"field\\" type=\\"text\\" maxlength=\\"48\\" placeholder=\\"Album (optional, e.g. Autumn)\\" aria-label=\\"Album\\" value=\\"" + safeDefaultAlbum + "\\">"
+            + "</div>"
             + "<button type=\\"button\\" id=\\"ub\\" class=\\"primary\\" disabled>Upload to TV</button>"
             + "<div id=\\"st\\" class=\\"status\\"></div>"
             + "</div>"
             + "<script>"
-            + "var pf=document.getElementById('pf'),pm=document.getElementById('pm'),ub=document.getElementById('ub'),st=document.getElementById('st'),picked=[];"
+            + "var pf=document.getElementById('pf'),pm=document.getElementById('pm'),pt=document.getElementById('pt'),pa=document.getElementById('pa'),pb=document.getElementById('pb'),ub=document.getElementById('ub'),st=document.getElementById('st'),picked=[];"
             + "function msg(t,c){st.className='status '+(c||'');st.textContent=t;}"
             + "pf.addEventListener('change',function(){"
             + "picked=Array.prototype.slice.call(pf.files||[],0,25);"
@@ -1515,6 +1583,9 @@ public class TvSystemSettingsPlugin extends Plugin {
             + "if(!picked.length)return;"
             + "ub.disabled=true;pf.disabled=true;"
             + "var idx=0,okCount=0;"
+            + "var hdrTitle=encodeURIComponent((pt.value||'').trim());"
+            + "var hdrAuthor=encodeURIComponent((pa.value||'').trim());"
+            + "var hdrAlbum=encodeURIComponent((pb.value||'').trim());"
             + "function next(){"
             + "if(idx>=picked.length){"
             + "pf.disabled=false;ub.disabled=false;pf.value='';picked=[];pm.textContent='Select more photos or return to your TV.';"
@@ -1522,7 +1593,7 @@ public class TvSystemSettingsPlugin extends Plugin {
             + "return;}"
             + "var file=picked[idx];idx++;"
             + "msg('Uploading '+idx+' of '+picked.length+'...');"
-            + "fetch('" + safePath + "',{method:'POST',headers:{'Content-Type':file.type||'application/octet-stream','X-File-Name':encodeURIComponent(file.name||'photo.jpg')},body:file})"
+            + "fetch('" + safePath + "',{method:'POST',headers:{'Content-Type':file.type||'application/octet-stream','X-File-Name':encodeURIComponent(file.name||'photo.jpg'),'X-Photo-Title':hdrTitle,'X-Photo-Author':hdrAuthor,'X-Photo-Album':hdrAlbum},body:file})"
             + ".then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})"
             + ".then(function(res){if(res.ok&&res.d&&res.d.ok){okCount++;next();}"
             + "else{pf.disabled=false;ub.disabled=false;msg((res.d&&res.d.error)||'Upload failed.','err');}})"
@@ -1533,7 +1604,7 @@ public class TvSystemSettingsPlugin extends Plugin {
             + "</script></body></html>";
     }
 
-    private void handleQrPhotoSocketClient(Socket client, ServerSocket expectedSocket, String expectedToken) {
+    private void handleQrPhotoSocketClient(Socket client, ServerSocket expectedSocket, String expectedToken, String defaultAlbum) {
         try {
             client.setSoTimeout(20000);
             InputStream rawIn = new BufferedInputStream(client.getInputStream());
@@ -1580,7 +1651,7 @@ public class TvSystemSettingsPlugin extends Plugin {
             }
 
             if ("GET".equals(method)) {
-                writeHttpResponse(out, 200, "OK", "text/html; charset=utf-8", buildQrPhotoUploadPageHtml(expectedToken));
+                writeHttpResponse(out, 200, "OK", "text/html; charset=utf-8", buildQrPhotoUploadPageHtml(expectedToken, defaultAlbum));
                 return;
             }
 
@@ -1597,6 +1668,10 @@ public class TvSystemSettingsPlugin extends Plugin {
             long contentLength = 0;
             String contentType = "";
             String fileNameHeader = "";
+            String photoTitleHeader = "";
+            String photoAuthorHeader = "";
+            String photoAlbumHeader = "";
+            boolean hasAlbumHeader = false;
             for (int i = 1; i < lines.length; i++) {
                 int colon = lines[i].indexOf(':');
                 if (colon <= 0) continue;
@@ -1612,6 +1687,13 @@ public class TvSystemSettingsPlugin extends Plugin {
                     contentType = hVal.toLowerCase(Locale.US);
                 } else if ("x-file-name".equals(hName)) {
                     fileNameHeader = hVal;
+                } else if ("x-photo-title".equals(hName)) {
+                    photoTitleHeader = hVal;
+                } else if ("x-photo-author".equals(hName)) {
+                    photoAuthorHeader = hVal;
+                } else if ("x-photo-album".equals(hName)) {
+                    photoAlbumHeader = hVal;
+                    hasAlbumHeader = true;
                 }
             }
 
@@ -1648,6 +1730,9 @@ public class TvSystemSettingsPlugin extends Plugin {
 
             String ext = extensionForMime(safeMime);
             String displayName = sanitizeUploadDisplayName(fileNameHeader, ext);
+            String cleanTitle = decodeHeaderMeta(photoTitleHeader, 80);
+            String cleanAuthor = decodeHeaderMeta(photoAuthorHeader, 64);
+            String cleanAlbum = hasAlbumHeader ? decodeHeaderMeta(photoAlbumHeader, 48) : defaultAlbum;
             File dir = getQrUploadsDir();
             String dirCanonical = dir.getCanonicalPath();
             File outFile = new File(dir, "qr_" + System.currentTimeMillis() + "_" + slot + "." + ext);
@@ -1676,6 +1761,9 @@ public class TvSystemSettingsPlugin extends Plugin {
             eventData.put("filePath", outFile.getAbsolutePath());
             eventData.put("fileName", displayName);
             eventData.put("mimeType", safeMime);
+            eventData.put("title", cleanTitle);
+            eventData.put("author", cleanAuthor);
+            eventData.put("album", cleanAlbum);
             notifyListeners("qrPhotoUploaded", eventData);
         } catch (Throwable ignored) {
             // Client timed out or disconnected
@@ -1692,6 +1780,8 @@ public class TvSystemSettingsPlugin extends Plugin {
     public void startQrPhotoUploadSession(PluginCall call) {
         stopQrPasteInternal();
         cleanupStaleQrUploads(15L * 60L * 1000L);
+
+        final String cleanDefaultAlbum = sanitizeUploadMetaText(call.getString("defaultAlbum", ""), 48);
 
         InetAddress lanAddr = resolveLocalLanIpv4();
         if (lanAddr == null) {
@@ -1711,7 +1801,7 @@ public class TvSystemSettingsPlugin extends Plugin {
                 while (!Thread.currentThread().isInterrupted() && !server.isClosed()) {
                     try {
                         final Socket client = server.accept();
-                        Thread handler = new Thread(() -> handleQrPhotoSocketClient(client, server, token));
+                        Thread handler = new Thread(() -> handleQrPhotoSocketClient(client, server, token, cleanDefaultAlbum));
                         handler.setDaemon(true);
                         handler.start();
                     } catch (SocketTimeoutException ignored) {

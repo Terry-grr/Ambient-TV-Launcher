@@ -538,6 +538,7 @@ export const DEFAULT_SETTINGS: LauncherSettings = {
   ferrofluidIntensity: 'balanced',
   slideshowIntervalSec: 45,
   slideshowPools: DEFAULT_SLIDESHOW_POOLS,
+  customAlbumPools: {},
   syncBackgroundToWeather: false,
   wallpaperWeatherTags: {},
   hiddenWallpaperIds: [],

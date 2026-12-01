@@ -7,19 +7,28 @@ import {
   startAndroidQrPasteSession,
   stopAndroidQrPasteSession,
 } from '../services/systemSettings';
+import { normalizeAlbumName, sanitizeWallpaperText } from '../utils/albumStorage';
 import { isSafeHttpUrl, normalizeSafeHttpsFeedUrl } from '../utils/urlValidation';
 import { QrCodeSvg } from './QrCodeSvg';
+
+export interface QrPasteMeta {
+  title?: string;
+  author?: string;
+  album?: string;
+}
 
 interface QrPasteModalProps {
   fieldLabel: string;
   requireHttpsOnly?: boolean;
-  onReceiveUrl: (url: string) => void;
+  showBackdropFields?: boolean;
+  onReceiveUrl: (url: string, meta?: QrPasteMeta) => void;
   onClose: () => void;
 }
 
 export const QrPasteModal: React.FC<QrPasteModalProps> = ({
   fieldLabel,
   requireHttpsOnly = false,
+  showBackdropFields = false,
   onReceiveUrl,
   onClose,
 }) => {
@@ -40,7 +49,7 @@ export const QrPasteModal: React.FC<QrPasteModalProps> = ({
     setError(null);
     activeTokenRef.current = null;
     try {
-      const next = await startAndroidQrPasteSession(fieldLabel);
+      const next = await startAndroidQrPasteSession(fieldLabel, showBackdropFields);
       activeTokenRef.current = next.token;
       setSession(next);
     } catch (err) {
@@ -53,7 +62,7 @@ export const QrPasteModal: React.FC<QrPasteModalProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [fieldLabel, isNative]);
+  }, [fieldLabel, isNative, showBackdropFields]);
 
   useEffect(() => {
     const onSubBack = (e: Event) => {
@@ -91,7 +100,15 @@ export const QrPasteModal: React.FC<QrPasteModalProps> = ({
         return;
       }
 
-      onReceiveRef.current(validated);
+      const meta: QrPasteMeta | undefined = showBackdropFields
+        ? {
+            title: sanitizeWallpaperText(payload.title, 80),
+            author: sanitizeWallpaperText(payload.author, 64),
+            album: normalizeAlbumName(payload.album),
+          }
+        : undefined;
+
+      onReceiveRef.current(validated, meta);
       onCloseRef.current();
     }).then((unsub) => {
       if (disposed) {
@@ -109,7 +126,7 @@ export const QrPasteModal: React.FC<QrPasteModalProps> = ({
       activeTokenRef.current = null;
       void stopAndroidQrPasteSession();
     };
-  }, [isNative, requireHttpsOnly, startSession]);
+  }, [isNative, requireHttpsOnly, showBackdropFields, startSession]);
 
   return (
     <div
@@ -151,10 +168,12 @@ export const QrPasteModal: React.FC<QrPasteModalProps> = ({
             </div>
             <p className="text-xs leading-relaxed text-white/70">
               When running on your TV, scanning this QR code opens a temporary one-time page over
-              your home Wi-Fi so you can paste long links from your phone straight into this box.
+              your home Wi-Fi so you can paste long links
+              {showBackdropFields ? ' along with Title, Author, and Album' : ''} from your phone
+              straight into this form.
             </p>
             <p className="text-xs text-white/55">
-              In this browser preview, you can paste directly into the URL field.
+              In this browser preview, you can type or paste directly into the fields.
             </p>
           </div>
         ) : loading ? (
@@ -178,9 +197,10 @@ export const QrPasteModal: React.FC<QrPasteModalProps> = ({
           <div className="mt-4 flex flex-col items-center rounded-2xl border border-white/12 bg-white/[0.04] p-4 text-center">
             <QrCodeSvg value={session.url} size={184} />
             <p className="mt-3 text-xs leading-relaxed text-white/80">
-              Scan with your phone&apos;s camera on the same Wi-Fi, paste the URL, and tap{' '}
-              <span className="font-semibold text-white">Send to TV</span>. It will fill the box so
-              you can review before saving.
+              Scan with your phone&apos;s camera on the same Wi-Fi, paste the URL
+              {showBackdropFields ? ' (and optional Title, Author & Album)' : ''}, and tap{' '}
+              <span className="font-semibold text-white">Send to TV</span>. It will fill the form
+              so you can review before saving.
             </p>
             <p className="mt-2 break-all text-[11px] text-white/45">{session.url}</p>
           </div>

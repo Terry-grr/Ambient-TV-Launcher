@@ -281,6 +281,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
         if (inputEl) {
           inputEl.readOnly = false;
           inputEl.dataset.tvTextEditing = 'true';
+          inputEl.scrollIntoView({ block: 'nearest', behavior: 'auto' });
           inputEl.focus({ preventScroll: true });
           try {
             const len = inputEl.value.length;
