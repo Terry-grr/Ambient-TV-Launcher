@@ -103,31 +103,60 @@ if (manifest.includes('android:banner=')) {
   );
 }
 
-const tvCategories = [
-  '<category android:name="android.intent.category.HOME" />',
-  '<category android:name="android.intent.category.DEFAULT" />',
-  '<category android:name="android.intent.category.LEANBACK_LAUNCHER" />',
-];
+const twoIntentFilters = `            <!-- Filter 1: For the app drawer (LEANBACK_LAUNCHER) -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
 
-for (const cat of tvCategories) {
-  const catName = cat.match(/android:name="([^"]+)"/)?.[1];
-  if (catName && !manifest.includes(catName)) {
-    manifest = manifest.replace(
-      '<category android:name="android.intent.category.LAUNCHER" />',
-      `<category android:name="android.intent.category.LAUNCHER" />\n                ${cat}`
-    );
+            <!-- Filter 2: To be a Home screen (HOME + LEANBACK_HOME) -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.LEANBACK_HOME" />
+            </intent-filter>`;
+
+const ensureActivityAttr = (tag, attr, value) => {
+  const attrPattern = new RegExp(`\\b${attr.replace(':', '\\:')}\\s*=\\s*"[^"]*"`);
+  if (attrPattern.test(tag)) {
+    return tag.replace(attrPattern, `${attr}="${value}"`);
   }
-}
+  return tag.replace(/>$/, `\n            ${attr}="${value}">`);
+};
 
-if (!manifest.includes('android:launchMode="singleTask"')) {
+const mainActivityPattern =
+  /(<activity\b[^>]*android:name="[^"]*\.MainActivity"[^>]*>)([\s\S]*?)(<\/activity>)/;
+
+if (mainActivityPattern.test(manifest)) {
   manifest = manifest.replace(
-    'android:name=".MainActivity"',
-    'android:name=".MainActivity"\n            android:launchMode="singleTask"\n            android:stateNotNeeded="true"'
+    mainActivityPattern,
+    (_full, openTag, activityBody, closeTag) => {
+      let updatedOpenTag = ensureActivityAttr(openTag, 'android:exported', 'true');
+      updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:launchMode', 'singleTask');
+      updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:stateNotNeeded', 'true');
+
+      const cleanedBody = activityBody
+        .replace(/<!--\s*Filter [12]:[^>]*-->\s*/g, '')
+        .replace(/<intent-filter\b[^>]*>[\s\S]*?<\/intent-filter>\s*/g, (filterBlock) =>
+          filterBlock.includes('android.intent.action.MAIN') ? '' : filterBlock
+        )
+        .trim();
+
+      const bodyWithFilters = cleanedBody
+        ? `${twoIntentFilters}\n\n            ${cleanedBody}`
+        : twoIntentFilters;
+
+      return `${updatedOpenTag}\n\n${bodyWithFilters}\n\n        ${closeTag}`;
+    }
   );
+} else {
+  console.warn('Warning: Could not locate .MainActivity in AndroidManifest.xml');
 }
 
 fs.writeFileSync(manifestPath, manifest, 'utf8');
-console.log('Patched AndroidManifest.xml with Google TV HOME, Leanback, Package queries & permissions.');
+console.log('Patched AndroidManifest.xml with separate LAUNCHER/LEANBACK_LAUNCHER & HOME/LEANBACK_HOME filters, Package queries & permissions.');
 
 // Enable Kotlin Android plugin in Gradle aligned with Capacitor 8 / Java 21
 const rootGradlePath = path.resolve(process.cwd(), 'android/build.gradle');
