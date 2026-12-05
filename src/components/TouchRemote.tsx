@@ -51,6 +51,8 @@ export const TouchRemote: React.FC<TouchRemoteProps> = ({
   return (
     <div
       aria-label="On-screen TV D-pad remote"
+      onTouchStart={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
       className="tv-surface fixed right-4 bottom-24 z-[65] flex flex-col items-center gap-2 rounded-3xl border border-white/20 bg-[#0D1017]/85 p-3 shadow-2xl backdrop-blur-2xl sm:right-6 sm:bottom-8"
     >
       <div className="flex w-full items-center justify-between px-1">
@@ -59,6 +61,7 @@ export const TouchRemote: React.FC<TouchRemoteProps> = ({
           type="button"
           tabIndex={-1}
           onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => e.preventDefault()}
           onClick={onHide}
           aria-label="Hide on-screen remote"
           className="flex h-7 w-7 items-center justify-center rounded-full text-white/60 hover:bg-white/10 hover:text-white"
@@ -74,6 +77,7 @@ export const TouchRemote: React.FC<TouchRemoteProps> = ({
           type="button"
           tabIndex={-1}
           onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => e.preventDefault()}
           onClick={() => onDirection('up')}
           aria-label="D-pad Up"
           className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-white/8 text-white active:scale-95 active:bg-white/25"
@@ -86,6 +90,7 @@ export const TouchRemote: React.FC<TouchRemoteProps> = ({
           type="button"
           tabIndex={-1}
           onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => e.preventDefault()}
           onClick={() => onDirection('left')}
           aria-label="D-pad Left"
           className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-white/8 text-white active:scale-95 active:bg-white/25"
@@ -97,7 +102,10 @@ export const TouchRemote: React.FC<TouchRemoteProps> = ({
           type="button"
           tabIndex={-1}
           onMouseDown={(e) => e.preventDefault()}
-          onPointerDown={startOk}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            startOk();
+          }}
           onPointerUp={endOk}
           onPointerCancel={endOk}
           onPointerLeave={endOk}
@@ -118,6 +126,7 @@ export const TouchRemote: React.FC<TouchRemoteProps> = ({
           type="button"
           tabIndex={-1}
           onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => e.preventDefault()}
           onClick={() => onDirection('right')}
           aria-label="D-pad Right"
           className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-white/8 text-white active:scale-95 active:bg-white/25"
@@ -130,6 +139,7 @@ export const TouchRemote: React.FC<TouchRemoteProps> = ({
           type="button"
           tabIndex={-1}
           onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => e.preventDefault()}
           onClick={() => onDirection('down')}
           aria-label="D-pad Down"
           className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/15 bg-white/8 text-white active:scale-95 active:bg-white/25"
@@ -145,6 +155,7 @@ export const TouchRemote: React.FC<TouchRemoteProps> = ({
           type="button"
           tabIndex={-1}
           onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => e.preventDefault()}
           onClick={onBack}
           aria-label="Back"
           className="flex min-h-[40px] flex-1 items-center justify-center rounded-xl border border-white/12 bg-white/8 text-white/85 active:scale-95"
@@ -155,6 +166,7 @@ export const TouchRemote: React.FC<TouchRemoteProps> = ({
           type="button"
           tabIndex={-1}
           onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => e.preventDefault()}
           onClick={onHome}
           aria-label="Home"
           className="flex min-h-[40px] flex-1 items-center justify-center rounded-xl border border-white/12 bg-white/8 text-white/85 active:scale-95"

@@ -115,15 +115,55 @@ html.tv-perf .tv-surface {
   background-color: rgba(11, 14, 21, 0.94) !important;
 }
 
-/* Crisp TV remote focus indicator across all dialog controls */
-[role="dialog"] button:focus,
-[role="dialog"] a:focus,
-[role="dialog"] input:focus,
-[role="dialog"] select:focus,
-[role="dialog"] textarea:focus {
-  outline: 2px solid rgba(255, 255, 255, 0.95);
-  outline-offset: 2px;
-  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.16);
+/* Crisp Quick-Settings-matched glowing selection ring across all dialog controls */
+:root {
+  --tv-dialog-ring-color: #f4f8ff;
+  --tv-dialog-glow-strong: rgba(207, 230, 255, 0.78);
+  --tv-dialog-glow-soft: rgba(207, 230, 255, 0.36);
+}
+
+html[data-aura-intensity="subtle"] {
+  --tv-dialog-glow-strong: rgba(207, 230, 255, 0.45);
+  --tv-dialog-glow-soft: rgba(207, 230, 255, 0.18);
+}
+
+html[data-aura-intensity="vivid"] {
+  --tv-dialog-glow-strong: rgba(207, 230, 255, 0.94);
+  --tv-dialog-glow-soft: rgba(207, 230, 255, 0.52);
+}
+
+[role="dialog"] button:focus-visible,
+[role="dialog"] button[data-tv-focus="true"],
+[role="dialog"] a:focus-visible,
+[role="dialog"] a[data-tv-focus="true"],
+[role="dialog"] input:focus-visible,
+[role="dialog"] input[data-tv-focus="true"],
+[role="dialog"] select:focus-visible,
+[role="dialog"] select[data-tv-focus="true"],
+[role="dialog"] textarea:focus-visible,
+[role="dialog"] textarea[data-tv-focus="true"] {
+  outline: none !important;
+  box-shadow:
+    0 0 0 2px #0b0e15,
+    0 0 0 4px var(--tv-dialog-ring-color),
+    0 0 16px var(--tv-dialog-glow-strong),
+    0 0 30px var(--tv-dialog-glow-soft) !important;
+}
+
+html.tv-perf [role="dialog"] button:focus-visible,
+html.tv-perf [role="dialog"] button[data-tv-focus="true"],
+html.tv-perf [role="dialog"] a:focus-visible,
+html.tv-perf [role="dialog"] a[data-tv-focus="true"],
+html.tv-perf [role="dialog"] input:focus-visible,
+html.tv-perf [role="dialog"] input[data-tv-focus="true"],
+html.tv-perf [role="dialog"] select:focus-visible,
+html.tv-perf [role="dialog"] select[data-tv-focus="true"],
+html.tv-perf [role="dialog"] textarea:focus-visible,
+html.tv-perf [role="dialog"] textarea[data-tv-focus="true"] {
+  box-shadow:
+    0 0 0 2px #0b0e15,
+    0 0 0 4px var(--tv-dialog-ring-color),
+    0 0 12px var(--tv-dialog-glow-strong) !important;
 }
 
 /* 52-inch TV 10-foot UI scale balanced for native Android TV WebView */

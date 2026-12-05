@@ -217,6 +217,46 @@ function activateTextInputEdit(el: HTMLInputElement | HTMLTextAreaElement): void
   });
 }
 
+function setDialogFocusedElement(
+  dialog: HTMLElement,
+  el: HTMLElement | null
+): void {
+  dialog
+    .querySelectorAll<HTMLElement>('[data-tv-focus="true"]')
+    .forEach((prev) => {
+      if (prev !== el) {
+        delete prev.dataset.tvFocus;
+      }
+    });
+  if (!el) return;
+  el.dataset.tvFocus = 'true';
+  if (isDialogTextInput(el) && el.dataset.tvTextEditing !== 'true') {
+    armTextInputBorderOnly(el);
+  }
+  el.focus({ preventScroll: true });
+}
+
+function getDialogFocusedElement(
+  dialog: HTMLElement,
+  focusables: HTMLElement[]
+): HTMLElement | null {
+  const active = document.activeElement as HTMLElement | null;
+  if (active && dialog.contains(active) && focusables.includes(active)) {
+    if (active.dataset.tvFocus !== 'true') {
+      dialog
+        .querySelectorAll<HTMLElement>('[data-tv-focus="true"]')
+        .forEach((prev) => delete prev.dataset.tvFocus);
+      active.dataset.tvFocus = 'true';
+    }
+    return active;
+  }
+  const tracked = dialog.querySelector<HTMLElement>('[data-tv-focus="true"]');
+  if (tracked && focusables.includes(tracked)) {
+    return tracked;
+  }
+  return null;
+}
+
 function moveDialogFocus(
   dir: 'up' | 'down' | 'left' | 'right',
   instantScroll: boolean
@@ -226,15 +266,13 @@ function moveDialogFocus(
   const focusables = getDialogFocusables(dialog);
   if (focusables.length === 0) return false;
 
-  const active = document.activeElement as HTMLElement | null;
-  if (!active || !dialog.contains(active) || !focusables.includes(active)) {
+  const active = getDialogFocusedElement(dialog, focusables);
+  if (!active) {
     const preferred =
+      focusables.find((el) => el.dataset.autofocus === 'true') ??
       focusables.find((el) => !el.getAttribute('aria-label')?.startsWith('Close')) ??
       focusables[0];
-    if (isDialogTextInput(preferred) && preferred.dataset.tvTextEditing !== 'true') {
-      armTextInputBorderOnly(preferred);
-    }
-    preferred.focus({ preventScroll: true });
+    setDialogFocusedElement(dialog, preferred);
     preferred.scrollIntoView({
       block: 'nearest',
       inline: 'nearest',
@@ -336,7 +374,7 @@ function moveDialogFocus(
   for (const c of validCandidates) {
     let score =
       dir === 'up' || dir === 'down'
-        ? c.primary * 2.0 + (c.overlapsCross ? c.cross * 0.25 : c.cross * 0.8)
+        ? c.primary * 5.0 + (c.overlapsCross ? c.cross * 0.12 : c.cross * 0.35)
         : c.overlapsCross
         ? c.primary + c.cross * 0.35
         : c.primary + c.cross * 2.6;
@@ -357,10 +395,7 @@ function moveDialogFocus(
   }
 
   if (bestEl) {
-    if (isDialogTextInput(bestEl)) {
-      armTextInputBorderOnly(bestEl);
-    }
-    bestEl.focus({ preventScroll: true });
+    setDialogFocusedElement(dialog, bestEl);
     bestEl.scrollIntoView({
       block: 'nearest',
       inline: 'nearest',
@@ -475,6 +510,10 @@ export default function App() {
           : '',
     };
   });
+
+  useEffect(() => {
+    document.documentElement.dataset.auraIntensity = settings.ferrofluidIntensity;
+  }, [settings.ferrofluidIntensity]);
 
   // Clock
   const [now, setNow] = useState<Date>(() => new Date());
@@ -1271,22 +1310,39 @@ export default function App() {
       const dialog = getActiveDialog();
       if (!dialog) return;
       armIdleInputs(dialog);
-      const active = document.activeElement as HTMLElement | null;
-      if (active && dialog.contains(active)) return;
       const focusables = getDialogFocusables(dialog);
+      if (focusables.length === 0) return;
+      const existingFocused = getDialogFocusedElement(dialog, focusables);
+      if (existingFocused) {
+        if (document.activeElement !== existingFocused) {
+          setDialogFocusedElement(dialog, existingFocused);
+        }
+        return;
+      }
       const preferred =
         focusables.find((el) => el.dataset.autofocus === 'true') ??
         focusables.find((el) => !el.getAttribute('aria-label')?.startsWith('Close')) ??
         focusables[0];
-      if (preferred && isDialogTextInput(preferred)) {
-        armTextInputBorderOnly(preferred);
-      }
-      preferred?.focus({ preventScroll: true });
-      preferred?.scrollIntoView({
+      if (!preferred) return;
+      setDialogFocusedElement(dialog, preferred);
+      preferred.scrollIntoView({
         block: 'nearest',
         inline: 'nearest',
         behavior: isNativeAndroid ? 'auto' : 'smooth',
       });
+    };
+
+    const onFocusIn = (e: FocusEvent) => {
+      const dialog = getActiveDialog();
+      if (!dialog || !(e.target instanceof HTMLElement) || !dialog.contains(e.target)) return;
+      const focusables = getDialogFocusables(dialog);
+      if (!focusables.includes(e.target)) return;
+      dialog
+        .querySelectorAll<HTMLElement>('[data-tv-focus="true"]')
+        .forEach((prev) => {
+          if (prev !== e.target) delete prev.dataset.tvFocus;
+        });
+      e.target.dataset.tvFocus = 'true';
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -1305,19 +1361,23 @@ export default function App() {
       }
     };
 
+    const rafId = window.requestAnimationFrame(focusModalEntry);
     const timer = window.setTimeout(focusModalEntry, 25);
     const observer = new MutationObserver(() => {
       if (subTimer) window.clearTimeout(subTimer);
       subTimer = window.setTimeout(focusModalEntry, 20);
     });
     observer.observe(document.body, { childList: true, subtree: true });
+    document.addEventListener('focusin', onFocusIn, true);
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('focusout', onFocusOut, true);
 
     return () => {
+      window.cancelAnimationFrame(rafId);
       window.clearTimeout(timer);
       if (subTimer) window.clearTimeout(subTimer);
       observer.disconnect();
+      document.removeEventListener('focusin', onFocusIn, true);
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('focusout', onFocusOut, true);
     };
@@ -1587,13 +1647,11 @@ export default function App() {
   const handleOkTap = useCallback(() => {
     if (modal) {
       const dialog = getActiveDialog();
-      const active = document.activeElement as HTMLElement | null;
+      const focusables = dialog ? getDialogFocusables(dialog) : [];
       const target =
-        active && dialog?.contains(active)
-          ? active
-          : dialog
-          ? getDialogFocusables(dialog)[0] ?? null
-          : null;
+        (dialog ? getDialogFocusedElement(dialog, focusables) : null) ??
+        focusables[0] ??
+        null;
       if (target) {
         if (isDialogTextInput(target)) {
           activateTextInputEdit(target);
@@ -1710,7 +1768,58 @@ export default function App() {
       e.key === 'NumpadEnter' ||
       e.key === 'Select' ||
       e.key === 'Accept' ||
-      e.keyCode === 23;
+      e.code === 'Enter' ||
+      e.code === 'NumpadEnter' ||
+      e.keyCode === 13 ||
+      e.keyCode === 23 ||
+      e.keyCode === 66 ||
+      e.keyCode === 160;
+
+    const getRemoteDirection = (
+      e: KeyboardEvent
+    ): 'up' | 'down' | 'left' | 'right' | null => {
+      if (
+        e.key === 'ArrowUp' ||
+        e.key === 'Up' ||
+        e.key === 'DPadUp' ||
+        e.code === 'ArrowUp' ||
+        e.keyCode === 19 ||
+        e.keyCode === 38
+      ) {
+        return 'up';
+      }
+      if (
+        e.key === 'ArrowDown' ||
+        e.key === 'Down' ||
+        e.key === 'DPadDown' ||
+        e.code === 'ArrowDown' ||
+        e.keyCode === 20 ||
+        e.keyCode === 40
+      ) {
+        return 'down';
+      }
+      if (
+        e.key === 'ArrowLeft' ||
+        e.key === 'Left' ||
+        e.key === 'DPadLeft' ||
+        e.code === 'ArrowLeft' ||
+        e.keyCode === 21 ||
+        e.keyCode === 37
+      ) {
+        return 'left';
+      }
+      if (
+        e.key === 'ArrowRight' ||
+        e.key === 'Right' ||
+        e.key === 'DPadRight' ||
+        e.code === 'ArrowRight' ||
+        e.keyCode === 22 ||
+        e.keyCode === 39
+      ) {
+        return 'right';
+      }
+      return null;
+    };
 
     const onKeyDown = (e: KeyboardEvent) => {
       const targetEl = e.target as HTMLElement | null;
@@ -1720,6 +1829,14 @@ export default function App() {
         isTextInput &&
         !targetEl.readOnly &&
         targetEl.dataset.tvTextEditing === 'true';
+      const dir = getRemoteDirection(e);
+      if (dir) {
+        try {
+          window.AmbientHomeGuard?.notifyDpadHandled?.();
+        } catch {
+          // Ignore bridge ack failures
+        }
+      }
 
       if (
         e.key === 'Escape' ||
@@ -1743,7 +1860,7 @@ export default function App() {
         return;
       }
 
-      if (e.key === 'ArrowUp') {
+      if (dir === 'up' || dir === 'down') {
         if (tag === 'SELECT') return;
         e.preventDefault();
         setTouchRemoteSuppressed(true);
@@ -1751,23 +1868,12 @@ export default function App() {
           armTextInputBorderOnly(targetEl);
           if (!modalRef.current) targetEl.blur();
         }
-        handleDirectionRef.current('up');
-        return;
-      }
-      if (e.key === 'ArrowDown') {
-        if (tag === 'SELECT') return;
-        e.preventDefault();
-        setTouchRemoteSuppressed(true);
-        if (isActivelyEditingTextInput && targetEl) {
-          armTextInputBorderOnly(targetEl);
-          if (!modalRef.current) targetEl.blur();
-        }
-        handleDirectionRef.current('down');
+        handleDirectionRef.current(dir);
         return;
       }
 
       if (isActivelyEditingTextInput && targetEl) {
-        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        if (dir === 'left' || dir === 'right') {
           let selStart: number | null = null;
           let selEnd: number | null = null;
           try {
@@ -1781,7 +1887,7 @@ export default function App() {
           const atEnd =
             selStart === null ||
             (selStart === targetEl.value.length && selEnd === targetEl.value.length);
-          if (e.key === 'ArrowLeft' && atStart) {
+          if (dir === 'left' && atStart) {
             e.preventDefault();
             setTouchRemoteSuppressed(true);
             armTextInputBorderOnly(targetEl);
@@ -1789,7 +1895,7 @@ export default function App() {
             handleDirectionRef.current('left');
             return;
           }
-          if (e.key === 'ArrowRight' && atEnd) {
+          if (dir === 'right' && atEnd) {
             e.preventDefault();
             setTouchRemoteSuppressed(true);
             armTextInputBorderOnly(targetEl);
@@ -1801,14 +1907,10 @@ export default function App() {
         return;
       }
 
-      if (e.key === 'ArrowLeft') {
+      if (dir === 'left' || dir === 'right') {
         e.preventDefault();
         setTouchRemoteSuppressed(true);
-        handleDirectionRef.current('left');
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        setTouchRemoteSuppressed(true);
-        handleDirectionRef.current('right');
+        handleDirectionRef.current(dir);
       } else if (isOkRemoteKey(e)) {
         if (tag === 'SELECT') return;
         if (isActivelyEditingTextInput) return;
@@ -1822,13 +1924,11 @@ export default function App() {
             return;
           }
           const dialog = getActiveDialog();
-          const active = document.activeElement as HTMLElement | null;
+          const focusables = dialog ? getDialogFocusables(dialog) : [];
           const modalTarget =
-            active && dialog?.contains(active)
-              ? active
-              : dialog
-              ? getDialogFocusables(dialog)[0] ?? null
-              : null;
+            (dialog ? getDialogFocusedElement(dialog, focusables) : null) ??
+            focusables[0] ??
+            null;
           if (isDialogTextInput(modalTarget)) {
             pendingModalTextEditRef.current = modalTarget;
             return;
@@ -1920,6 +2020,34 @@ export default function App() {
       handleBackRef.current();
     };
 
+    const onHardwareDpad = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (
+        detail !== 'up' &&
+        detail !== 'down' &&
+        detail !== 'left' &&
+        detail !== 'right'
+      ) {
+        return;
+      }
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl?.tagName === 'SELECT') return;
+      const isEditing =
+        isDialogTextInput(activeEl) &&
+        !activeEl.readOnly &&
+        activeEl.dataset.tvTextEditing === 'true';
+      if (isEditing && activeEl) {
+        if (detail === 'up' || detail === 'down') {
+          armTextInputBorderOnly(activeEl);
+          if (!modalRef.current) activeEl.blur();
+        } else {
+          return;
+        }
+      }
+      setTouchRemoteSuppressed(true);
+      handleDirectionRef.current(detail);
+    };
+
     const onHardwareOkLongPress = () => {
       setTouchRemoteSuppressed(true);
       if (enterHoldTimerRef.current) {
@@ -1952,6 +2080,7 @@ export default function App() {
     window.addEventListener('click', onCaptureClick, true);
     window.addEventListener('pointerup', onCapturePointerUp, true);
     window.addEventListener('tv-hardware-back', onHardwareBack);
+    window.addEventListener('tv-hardware-dpad', onHardwareDpad);
     window.addEventListener('tv-hardware-ok-longpress', onHardwareOkLongPress);
     window.addEventListener('tv-hardware-ok-longpress-end', onHardwareOkLongPressEnd);
     window.addEventListener('tv-suppress-touch-remote-wake', onSuppressTouchRemoteWake);
@@ -1962,6 +2091,7 @@ export default function App() {
       window.removeEventListener('click', onCaptureClick, true);
       window.removeEventListener('pointerup', onCapturePointerUp, true);
       window.removeEventListener('tv-hardware-back', onHardwareBack);
+      window.removeEventListener('tv-hardware-dpad', onHardwareDpad);
       window.removeEventListener('tv-hardware-ok-longpress', onHardwareOkLongPress);
       window.removeEventListener('tv-hardware-ok-longpress-end', onHardwareOkLongPressEnd);
       window.removeEventListener('tv-suppress-touch-remote-wake', onSuppressTouchRemoteWake);
@@ -2239,6 +2369,7 @@ export default function App() {
       <QuickSettingsDrawer
         ref={quickSettingsRef}
         isOpen={screen === 'quick-settings'}
+        hasModalOverlay={modal !== null}
         focusedIndex={qsFocusIndex}
         onFocusIndex={setQsFocusIndex}
         settings={settings}

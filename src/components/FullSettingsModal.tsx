@@ -352,8 +352,8 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
           </button>
         </div>
 
-        {/* Navigation Tabs (wraps cleanly so tabs & focus outlines never clip) */}
-        <div className="flex shrink-0 flex-wrap gap-2 border-b border-white/10 px-5 py-2.5 sm:px-6">
+        {/* Navigation Tabs (wraps cleanly so tabs & glowing selection halo never clip) */}
+        <div className="flex shrink-0 flex-wrap gap-2.5 border-b border-white/10 px-5 py-3 sm:px-6">
           {tabs.map((t) => {
             const Icon = t.icon;
             const active = tab === t.id;

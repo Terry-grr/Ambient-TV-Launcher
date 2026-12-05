@@ -475,7 +475,7 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
         <div
           role="tablist"
           aria-label="Album settings sections"
-          className="flex shrink-0 flex-wrap items-center gap-2 border-b border-white/10 px-5 py-2.5 sm:px-6"
+          className="flex shrink-0 flex-wrap items-center gap-2.5 border-b border-white/10 px-5 py-3 sm:px-6"
         >
           {topTabs.map((t) => {
             const Icon = t.icon;

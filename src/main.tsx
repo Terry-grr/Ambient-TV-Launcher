@@ -6,6 +6,7 @@ import './index.css';
 interface AmbientHomeGuardBridge {
   notifyReactMounted?: () => void;
   notifyJsFallbackActive?: () => void;
+  notifyDpadHandled?: () => void;
   openSystemSettings?: () => void;
   openHomeChooser?: () => void;
   reloadLauncher?: () => void;

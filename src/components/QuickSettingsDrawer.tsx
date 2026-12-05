@@ -38,6 +38,7 @@ export interface QuickSettingsHandle {
 
 interface QuickSettingsDrawerProps {
   isOpen: boolean;
+  hasModalOverlay?: boolean;
   focusedIndex: number | null;
   onFocusIndex: (index: number | null) => void;
   settings: LauncherSettings;
@@ -89,6 +90,7 @@ export const QuickSettingsDrawer = forwardRef<
   (
     {
       isOpen,
+      hasModalOverlay = false,
       focusedIndex,
       onFocusIndex,
       settings,
@@ -186,6 +188,24 @@ export const QuickSettingsDrawer = forwardRef<
       const t = window.setTimeout(focusMain, 25);
       return () => window.clearTimeout(t);
     }, [isOpen]);
+
+    const prevHasModalOverlayRef = useRef(hasModalOverlay);
+    useEffect(() => {
+      const wasModalOpen = prevHasModalOverlayRef.current;
+      prevHasModalOverlayRef.current = hasModalOverlay;
+      if (!isOpen || hasModalOverlay || !wasModalOpen) return;
+      const restoreTimer = window.setTimeout(() => {
+        const items = getOrderedItems();
+        const currentEl =
+          items.find((el) => el.getAttribute('data-qs-id') === focusedControlIdRef.current) ??
+          rowRefs.current['qs-main'] ??
+          items[0];
+        if (currentEl && document.activeElement !== currentEl) {
+          currentEl.focus({ preventScroll: true });
+        }
+      }, 25);
+      return () => window.clearTimeout(restoreTimer);
+    }, [isOpen, hasModalOverlay, getOrderedItems]);
 
     useImperativeHandle(
       ref,

@@ -148,6 +148,7 @@ if (mainActivityPattern.test(manifest)) {
     (_full, openTag, activityBody, closeTag) => {
       let updatedOpenTag = ensureActivityAttr(openTag, 'android:exported', 'true');
       updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:launchMode', 'singleTask');
+      updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:theme', '@style/AppTheme.NoActionBar');
       updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:stateNotNeeded', 'true');
       updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:clearTaskOnLaunch', 'true');
       updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:resumeWhilePausing', 'true');
@@ -2985,6 +2986,7 @@ public class RetroTvSplashLogoView extends View {
   const mainActivityPath = path.join(javaPkgDir, 'MainActivity.java');
   const mainActivityJava = `package com.ambient.tvlauncher;
 
+import android.app.ActionBar;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -3003,6 +3005,10 @@ import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
@@ -3012,6 +3018,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.view.WindowCompat;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
@@ -3032,6 +3039,9 @@ public class MainActivity extends BridgeActivity {
     private volatile boolean jsFallbackActive = false;
     private boolean bridgeInitFailed = false;
     private volatile String lastWebViewError = null;
+    private volatile long nativeDpadSeq = 0L;
+    private volatile long jsAckedDpadSeq = 0L;
+    private Runnable pendingDpadFallbackRunnable = null;
 
     private FrameLayout rootHost = null;
     private FrameLayout webViewHost = null;
@@ -3154,6 +3164,11 @@ public class MainActivity extends BridgeActivity {
         public void reloadLauncher() {
             runOnUiThread(() -> retryLauncherLoad());
         }
+
+        @JavascriptInterface
+        public void notifyDpadHandled() {
+            jsAckedDpadSeq = nativeDpadSeq;
+        }
     }
 
     private void onWebViewReadySignal(String source) {
@@ -3181,6 +3196,21 @@ public class MainActivity extends BridgeActivity {
         return keyCode == KeyEvent.KEYCODE_DPAD_CENTER
             || keyCode == KeyEvent.KEYCODE_ENTER
             || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER;
+    }
+
+    private String mapDpadDirection(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_DPAD_UP:
+                return "up";
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                return "down";
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                return "left";
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                return "right";
+            default:
+                return null;
+        }
     }
 
     private int dp(int value) {
@@ -3211,6 +3241,66 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void hideActionBars() {
+        try {
+            if (getSupportActionBar() != null) {
+                getSupportActionBar().hide();
+            }
+        } catch (Throwable ignored) {
+            // Support ActionBar already absent
+        }
+        try {
+            ActionBar platformBar = getActionBar();
+            if (platformBar != null) {
+                platformBar.hide();
+            }
+        } catch (Throwable ignored) {
+            // Platform ActionBar already absent
+        }
+    }
+
+    private void applyImmersiveFullscreenMode() {
+        hideActionBars();
+        try {
+            Window window = getWindow();
+            if (window == null) return;
+
+            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+            WindowCompat.setDecorFitsSystemWindows(window, false);
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                WindowManager.LayoutParams lp = window.getAttributes();
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                window.setAttributes(lp);
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowInsetsController controller = window.getInsetsController();
+                if (controller != null) {
+                    controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    controller.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    );
+                }
+            } else {
+                View decorView = window.getDecorView();
+                if (decorView != null) {
+                    @SuppressWarnings("deprecation")
+                    int flags = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN;
+                    decorView.setSystemUiVisibility(flags);
+                }
+            }
+        } catch (Throwable ignored) {
+            // Best-effort fullscreen flags across Android TV builds
+        }
+    }
+
     private void scheduleBootWatchdog() {
         bootHandler.removeCallbacks(bootWatchdogRunnable);
         if (!reactReady && !jsFallbackActive) {
@@ -3218,21 +3308,39 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void ensureWebViewFocus() {
+        if (nativeFallbackView != null || splashOverlay != null) {
+            return;
+        }
+        if (getBridge() == null || getBridge().getWebView() == null) {
+            return;
+        }
+        final WebView wv = getBridge().getWebView();
+        wv.setFocusable(true);
+        wv.setFocusableInTouchMode(true);
+        if (!wv.hasFocus()) {
+            wv.requestFocus();
+        }
+    }
+
     private void revealWebViewAndDismissSplash(boolean notifyVisibleEvent) {
         if (webViewHost != null) {
             webViewHost.setAlpha(1f);
         }
-        if (getBridge() != null && getBridge().getWebView() != null) {
-            WebView wv = getBridge().getWebView();
-            wv.requestFocus();
-            if (notifyVisibleEvent) {
-                wv.post(() -> wv.evaluateJavascript(
-                    "document.documentElement.classList.remove('tv-launching');window.dispatchEvent(new CustomEvent('tv-webview-visible'));",
-                    null
-                ));
-            }
-        }
         dismissNativeSplash();
+        ensureWebViewFocus();
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            final WebView wv = getBridge().getWebView();
+            wv.post(() -> {
+                ensureWebViewFocus();
+                if (notifyVisibleEvent) {
+                    wv.evaluateJavascript(
+                        "document.documentElement.classList.remove('tv-launching');window.dispatchEvent(new CustomEvent('tv-webview-visible'));",
+                        null
+                    );
+                }
+            });
+        }
     }
 
     private void dismissNativeSplash() {
@@ -3240,6 +3348,8 @@ public class MainActivity extends BridgeActivity {
         if (overlay == null) return;
         splashOverlay = null;
         try {
+            overlay.setClickable(false);
+            overlay.setFocusable(false);
             overlay.animate()
                 .alpha(0f)
                 .setDuration(180L)
@@ -3247,12 +3357,14 @@ public class MainActivity extends BridgeActivity {
                     if (rootHost != null) {
                         rootHost.removeView(overlay);
                     }
+                    ensureWebViewFocus();
                 })
                 .start();
         } catch (Throwable ignored) {
             if (rootHost != null) {
                 rootHost.removeView(overlay);
             }
+            ensureWebViewFocus();
         }
     }
 
@@ -3479,6 +3591,9 @@ public class MainActivity extends BridgeActivity {
     private void buildSplashAndWebViewHost() {
         rootHost = new FrameLayout(this);
         rootHost.setBackgroundColor(LAUNCHER_BG_COLOR);
+        rootHost.setFocusable(false);
+        rootHost.setFocusableInTouchMode(false);
+        rootHost.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         rootHost.setLayoutParams(new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
@@ -3487,6 +3602,9 @@ public class MainActivity extends BridgeActivity {
         webViewHost = new FrameLayout(this);
         webViewHost.setBackgroundColor(LAUNCHER_BG_COLOR);
         webViewHost.setAlpha(0f);
+        webViewHost.setFocusable(false);
+        webViewHost.setFocusableInTouchMode(false);
+        webViewHost.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         rootHost.addView(webViewHost, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
@@ -3501,6 +3619,8 @@ public class MainActivity extends BridgeActivity {
             WebView wv = webViewHost.findViewById(com.getcapacitor.android.R.id.webview);
             if (wv != null) {
                 wv.setBackgroundColor(LAUNCHER_BG_COLOR);
+                wv.setFocusable(true);
+                wv.setFocusableInTouchMode(true);
                 // Attach JS bridge interface BEFORE Bridge.loadWebView() calls webView.loadUrl()
                 wv.addJavascriptInterface(new AmbientHomeGuard(), "AmbientHomeGuard");
                 Log.i(LOG_TAG, "Attached AmbientHomeGuard interface before Bridge load.");
@@ -3540,7 +3660,21 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        setTheme(R.style.AppTheme_NoActionBar);
+        try {
+            supportRequestWindowFeature(Window.FEATURE_NO_TITLE);
+        } catch (Throwable ignored) {
+            // Theme already sets windowNoTitle
+        }
         applySolidWindowBackground();
+        try {
+            if (getWindow() != null) {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+            }
+        } catch (Throwable ignored) {
+            // Pre-super fullscreen flags best-effort
+        }
         registerPlugin(TvSystemSettingsPlugin.class);
         registerPlugin(TvAppsPlugin.class);
 
@@ -3558,6 +3692,7 @@ public class MainActivity extends BridgeActivity {
         if (rootHost == null) {
             buildSplashAndWebViewHost();
         }
+        applyImmersiveFullscreenMode();
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -3649,16 +3784,33 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        applyImmersiveFullscreenMode();
+        ensureWebViewFocus();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            applyImmersiveFullscreenMode();
+            ensureWebViewFocus();
+        }
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         try {
             super.onNewIntent(intent);
         } catch (Throwable ignored) {
             // Keep Home alive on re-entry
         }
+        applyImmersiveFullscreenMode();
         if (nativeFallbackView != null && primaryFallbackBtn != null) {
             primaryFallbackBtn.requestFocus();
-        } else if (splashOverlay == null && getBridge() != null && getBridge().getWebView() != null) {
-            getBridge().getWebView().requestFocus();
+        } else {
+            ensureWebViewFocus();
         }
     }
 
@@ -3669,6 +3821,10 @@ public class MainActivity extends BridgeActivity {
         }
         if (splashOverlay != null) {
             return true;
+        }
+        final WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+        if (wv != null && !wv.hasFocus()) {
+            wv.requestFocus();
         }
         if (isOkKeyCode(event.getKeyCode())) {
             int action = event.getAction();
@@ -3684,9 +3840,9 @@ public class MainActivity extends BridgeActivity {
                 okHandler.removeCallbacks(okLongPressRunnable);
                 if (okLongPressTriggered) {
                     okLongPressTriggered = false;
-                    if (getBridge() != null && getBridge().getWebView() != null) {
-                        getBridge().getWebView().post(() ->
-                            getBridge().getWebView().evaluateJavascript(
+                    if (wv != null) {
+                        wv.post(() ->
+                            wv.evaluateJavascript(
                                 "window.dispatchEvent(new CustomEvent('tv-hardware-ok-longpress-end'));",
                                 null
                             )
@@ -3696,11 +3852,46 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         }
-        return super.dispatchKeyEvent(event);
+        final String dpadDir =
+            event.getAction() == KeyEvent.ACTION_DOWN
+                ? mapDpadDirection(event.getKeyCode())
+                : null;
+        final long expectedDpadSeq = dpadDir != null ? ++nativeDpadSeq : 0L;
+        if (dpadDir != null && wv != null) {
+            if (pendingDpadFallbackRunnable != null) {
+                okHandler.removeCallbacks(pendingDpadFallbackRunnable);
+            }
+            pendingDpadFallbackRunnable = () -> {
+                if (isFinishing() || isDestroyed() || nativeFallbackView != null || splashOverlay != null) {
+                    return;
+                }
+                if (jsAckedDpadSeq < expectedDpadSeq && getBridge() != null && getBridge().getWebView() != null) {
+                    final WebView activeWv = getBridge().getWebView();
+                    Log.d(LOG_TAG, "WebView dropped DPAD " + dpadDir + "; dispatching fallback event.");
+                    activeWv.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('tv-hardware-dpad',{detail:'" + dpadDir + "'}));",
+                        null
+                    );
+                }
+            };
+            okHandler.postDelayed(pendingDpadFallbackRunnable, 35L);
+        }
+
+        boolean handled = super.dispatchKeyEvent(event);
+        if (!handled && wv != null) {
+            if (!wv.hasFocus()) {
+                wv.requestFocus();
+            }
+            handled = wv.dispatchKeyEvent(event);
+        }
+        return handled;
     }
 
     @Override
     public void onDestroy() {
+        if (pendingDpadFallbackRunnable != null) {
+            okHandler.removeCallbacks(pendingDpadFallbackRunnable);
+        }
         okHandler.removeCallbacks(okLongPressRunnable);
         bootHandler.removeCallbacks(bootWatchdogRunnable);
         super.onDestroy();
@@ -4294,32 +4485,47 @@ ${logoShapesXml}
     <style name="AppTheme" parent="Theme.AppCompat.NoActionBar">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowContentOverlay">@null</item>
         <item name="android:windowBackground">#050608</item>
         <item name="android:colorBackground">#050608</item>
         <item name="android:windowShowWallpaper">false</item>
-        <item name="android:statusBarColor">#050608</item>
-        <item name="android:navigationBarColor">#050608</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
     <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.NoActionBar">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowContentOverlay">@null</item>
         <item name="android:windowBackground">#050608</item>
         <item name="android:colorBackground">#050608</item>
         <item name="android:windowShowWallpaper">false</item>
-        <item name="android:statusBarColor">#050608</item>
-        <item name="android:navigationBarColor">#050608</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
-    <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+    <style name="AppTheme.NoActionBarLaunch" parent="Theme.AppCompat.NoActionBar">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowContentOverlay">@null</item>
         <item name="android:windowBackground">@drawable/splash</item>
-        <item name="windowSplashScreenBackground">#050608</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
-        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
+        <item name="android:colorBackground">#050608</item>
+        <item name="android:windowShowWallpaper">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 </resources>
 `;
   fs.writeFileSync(stylesPath, stylesXmlContent, 'utf8');
-  console.log('Configured solid #050608 Android TV app themes & launch splash screen.');
+  console.log('Configured NoActionBar fullscreen #050608 Android TV app themes.');
 }
 
