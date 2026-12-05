@@ -86,7 +86,9 @@ import {
 import { AppsDrawer } from './components/AppsDrawer';
 import { TouchRemote } from './components/TouchRemote';
 import {
+  AppActionHandle,
   AppActionModal,
+  SystemAppInfoHandle,
   SystemAppInfoModal,
 } from './components/AppActionAndInfoModals';
 import {
@@ -412,6 +414,8 @@ export default function App() {
   const quickSettingsRef = useRef<QuickSettingsHandle | null>(null);
   const fullSettingsRef = useRef<FullSettingsHandle | null>(null);
   const albumPickerRef = useRef<AlbumPickerHandle | null>(null);
+  const appActionRef = useRef<AppActionHandle | null>(null);
+  const systemAppInfoRef = useRef<SystemAppInfoHandle | null>(null);
   const [touchRemoteSuppressed, setTouchRemoteSuppressed] = useState<boolean>(false);
   const [weatherFocus, setWeatherFocus] = useState<WeatherDrawerFocus>({
     section: 'hourly',
@@ -1395,6 +1399,12 @@ export default function App() {
         if (modal.type === 'album-picker' && albumPickerRef.current?.moveFocus(dir)) {
           return;
         }
+        if (modal.type === 'app-action' && appActionRef.current?.moveFocus(dir)) {
+          return;
+        }
+        if (modal.type === 'app-info' && systemAppInfoRef.current?.moveFocus(dir)) {
+          return;
+        }
         moveDialogFocus(dir, isNativeAndroid);
         return;
       }
@@ -1658,6 +1668,12 @@ export default function App() {
         return;
       }
       if (modal.type === 'album-picker' && albumPickerRef.current?.activateFocused()) {
+        return;
+      }
+      if (modal.type === 'app-action' && appActionRef.current?.activateFocused()) {
+        return;
+      }
+      if (modal.type === 'app-info' && systemAppInfoRef.current?.activateFocused()) {
         return;
       }
       const dialog = getActiveDialog();
@@ -2484,9 +2500,11 @@ export default function App() {
       {/* Modals */}
       {modal?.type === 'app-action' && modalApp && (
         <AppActionModal
+          ref={appActionRef}
           app={modalApp}
           from={modal.from}
           canUninstall={isNativeAndroid || apps.length > 5}
+          isNativeAndroid={isNativeAndroid}
           onLaunch={handleLaunchApp}
           onOpenInfo={(appId) => setModal({ type: 'app-info', appId })}
           onStartMove={(appId) => {
@@ -2503,8 +2521,10 @@ export default function App() {
 
       {modal?.type === 'app-info' && modalApp && (
         <SystemAppInfoModal
+          ref={systemAppInfoRef}
           app={modalApp}
           canUninstall={isNativeAndroid || apps.length > 5}
+          isNativeAndroid={isNativeAndroid}
           onLaunch={handleLaunchApp}
           onClearCache={handleClearCache}
           onOpenNativeDetails={
