@@ -95,6 +95,16 @@
   }
 }
 
+/* Suspend CSS animations & heavy blurs until native splash hands off to WebView */
+html.tv-launching .animate-liquid-shimmer,
+html.tv-launching .animate-gentle-breath {
+  animation: none !important;
+}
+
+html.tv-launching * {
+  transition-duration: 0ms !important;
+}
+
 /* Auto-optimized TV performance mode: bypasses heavy live backdrop-filter GPU readbacks */
 html.tv-perf [class*="backdrop-blur"] {
   -webkit-backdrop-filter: none !important;

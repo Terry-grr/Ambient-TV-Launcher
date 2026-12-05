@@ -101,6 +101,7 @@
         };
 
         if (nativeGuard()) {
+          document.documentElement.classList.add('tv-launching');
           if (settingsBtn) settingsBtn.hidden = false;
           if (homeBtn) homeBtn.hidden = false;
         }
@@ -108,6 +109,7 @@
         function showFallback(reason) {
           if (window.__AMBIENT_TV_MOUNTED__ || !fallbackEl) return;
           window.__AMBIENT_TV_FALLBACK_SHOWN__ = true;
+          document.documentElement.classList.remove('tv-launching');
           if (msgEl && reason) {
             msgEl.textContent = reason;
           }
@@ -136,12 +138,17 @@
             var guard = nativeGuard();
             if (guard && typeof guard.notifyReactMounted === 'function') {
               guard.notifyReactMounted();
+            } else {
+              document.documentElement.classList.remove('tv-launching');
             }
-          } catch (_) {}
+          } catch (_) {
+            document.documentElement.classList.remove('tv-launching');
+          }
         };
 
         window.__notifyAmbientTvFallback__ = function () {
           window.clearTimeout(bootTimer);
+          document.documentElement.classList.remove('tv-launching');
           if (fallbackEl) fallbackEl.hidden = true;
           try {
             var guard = nativeGuard();

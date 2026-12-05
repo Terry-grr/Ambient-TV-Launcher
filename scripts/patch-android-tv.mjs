@@ -2734,6 +2734,215 @@ class TvAppsPlugin : Plugin() {
   fs.writeFileSync(appsPluginPath, appsPluginKt, 'utf8');
   console.log('Generated TvAppsPlugin.kt.');
 
+  const splashLogoViewPath = path.join(javaPkgDir, 'RetroTvSplashLogoView.java');
+  const splashLogoViewJava = `package com.ambient.tvlauncher;
+
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.util.AttributeSet;
+import android.view.View;
+import android.view.animation.LinearInterpolator;
+
+/**
+ * Draws the Ambient TV retro logo with a yellow sun dot arcing left-to-right
+ * behind the horizon hills, cloud, and TV frame while WebView loads.
+ */
+public class RetroTvSplashLogoView extends View {
+    private static final float VB_LEFT = 90f;
+    private static final float VB_TOP = 78f;
+    private static final float VB_SIZE = 350f;
+
+    private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint skyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    private final Path topPath = new Path();
+    private final Path sidePath = new Path();
+    private final Path frontBezelPath = new Path();
+    private final Path backHillPath = new Path();
+    private final Path frontHillPath = new Path();
+    private final RectF screenRect = new RectF(146f, 246f, 336f, 382f);
+    private final RectF cloudRect = new RectF(196f, 273f, 244f, 285f);
+    private final RectF baseRect = new RectF(240f, 194f, 284f, 206f);
+
+    private float sunProgress = 0.22f;
+    private ValueAnimator animator;
+
+    public RetroTvSplashLogoView(Context context) {
+        super(context);
+        init();
+    }
+
+    public RetroTvSplashLogoView(Context context, AttributeSet attrs) {
+        super(context, attrs);
+        init();
+    }
+
+    public RetroTvSplashLogoView(Context context, AttributeSet attrs, int defStyleAttr) {
+        super(context, attrs, defStyleAttr);
+        init();
+    }
+
+    private void init() {
+        fillPaint.setStyle(Paint.Style.FILL);
+        strokePaint.setStyle(Paint.Style.STROKE);
+        strokePaint.setStrokeWidth(9f);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setColor(0xFF4A5A7A);
+
+        skyPaint.setStyle(Paint.Style.FILL);
+        skyPaint.setShader(new LinearGradient(
+            146f, 246f, 146f, 382f,
+            new int[] { 0xFFF6B58A, 0xFFE0809A, 0xFF8A6BB5 },
+            new float[] { 0.0f, 0.55f, 1.0f },
+            Shader.TileMode.CLAMP
+        ));
+
+        topPath.moveTo(116f, 222f);
+        topPath.lineTo(170f, 190f);
+        topPath.lineTo(414f, 190f);
+        topPath.lineTo(362f, 222f);
+        topPath.close();
+
+        sidePath.moveTo(362f, 222f);
+        sidePath.lineTo(414f, 190f);
+        sidePath.lineTo(414f, 366f);
+        sidePath.lineTo(362f, 406f);
+        sidePath.close();
+
+        // Front TV frame with hollow screen window (EVEN_ODD) so the yellow sun stays behind the TV bezel too
+        frontBezelPath.setFillType(Path.FillType.EVEN_ODD);
+        frontBezelPath.addRect(116f, 222f, 362f, 406f, Path.Direction.CW);
+        frontBezelPath.addRect(screenRect, Path.Direction.CCW);
+
+        backHillPath.moveTo(146f, 338f);
+        backHillPath.quadTo(190f, 299f, 236f, 329f);
+        backHillPath.quadTo(282f, 359f, 336f, 317f);
+        backHillPath.lineTo(336f, 382f);
+        backHillPath.lineTo(146f, 382f);
+        backHillPath.close();
+
+        frontHillPath.moveTo(146f, 360f);
+        frontHillPath.quadTo(196f, 331f, 246f, 355f);
+        frontHillPath.quadTo(296f, 379f, 336f, 349f);
+        frontHillPath.lineTo(336f, 382f);
+        frontHillPath.lineTo(146f, 382f);
+        frontHillPath.close();
+    }
+
+    private void startSunAnimation() {
+        if (animator != null) return;
+        animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(2600L);
+        animator.setRepeatCount(ValueAnimator.INFINITE);
+        animator.setRepeatMode(ValueAnimator.RESTART);
+        animator.setInterpolator(new LinearInterpolator());
+        animator.addUpdateListener(anim -> {
+            sunProgress = (Float) anim.getAnimatedValue();
+            invalidate();
+        });
+        animator.start();
+    }
+
+    private void stopSunAnimation() {
+        if (animator != null) {
+            animator.cancel();
+            animator = null;
+        }
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (getVisibility() == VISIBLE) {
+            startSunAnimation();
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        stopSunAnimation();
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        if (visibility == VISIBLE && isAttachedToWindow()) {
+            startSunAnimation();
+        } else {
+            stopSunAnimation();
+        }
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        int w = getWidth();
+        int h = getHeight();
+        if (w <= 0 || h <= 0) return;
+
+        float scale = Math.min(w, h) / VB_SIZE;
+        float offsetX = (w - VB_SIZE * scale) * 0.5f;
+        float offsetY = (h - VB_SIZE * scale) * 0.5f;
+
+        canvas.save();
+        canvas.translate(offsetX, offsetY);
+        canvas.scale(scale, scale);
+        canvas.translate(-VB_LEFT, -VB_TOP);
+
+        // 1. Sunset sky layer inside the TV screen
+        canvas.drawRect(screenRect, skyPaint);
+
+        // 2. Yellow sun dot moving left-to-right in a rising/setting arc behind hills, cloud, and TV frame
+        canvas.save();
+        canvas.clipRect(screenRect);
+        float sunX = 132f + 218f * sunProgress;
+        float arc = (float) Math.sin(sunProgress * Math.PI);
+        float sunY = 356f - 82f * arc;
+        fillPaint.setColor(0xFFFDE047);
+        canvas.drawCircle(sunX, sunY, 17f, fillPaint);
+
+        // 3. Cloud & horizon hills layered in front of the sun
+        fillPaint.setColor(0x8CFDE7C8);
+        canvas.drawRoundRect(cloudRect, 6f, 6f, fillPaint);
+
+        fillPaint.setColor(0xFF6A5A9E);
+        canvas.drawPath(backHillPath, fillPaint);
+
+        fillPaint.setColor(0xFF33295C);
+        canvas.drawPath(frontHillPath, fillPaint);
+        canvas.restore();
+
+        // 4. Retro TV outer housing & frame in front of the clipped screen edges
+        fillPaint.setColor(0xFF8A9CC2);
+        canvas.drawPath(topPath, fillPaint);
+
+        fillPaint.setColor(0xFF34415C);
+        canvas.drawPath(sidePath, fillPaint);
+
+        fillPaint.setColor(0xFF4A5A7A);
+        canvas.drawPath(frontBezelPath, fillPaint);
+
+        // 5. Antennas & base
+        canvas.drawLine(248f, 200f, 194f, 102f, strokePaint);
+        canvas.drawLine(276f, 200f, 330f, 102f, strokePaint);
+        fillPaint.setColor(0xFF5F7096);
+        canvas.drawOval(baseRect, fillPaint);
+
+        canvas.restore();
+    }
+}
+`;
+  fs.writeFileSync(splashLogoViewPath, splashLogoViewJava, 'utf8');
+  console.log('Generated RetroTvSplashLogoView.java.');
+
   const mainActivityPath = path.join(javaPkgDir, 'MainActivity.java');
   const mainActivityJava = `package com.ambient.tvlauncher;
 
@@ -2751,15 +2960,18 @@ import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.activity.OnBackPressedCallback;
+import androidx.lifecycle.Lifecycle;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
 
@@ -2771,15 +2983,21 @@ public class MainActivity extends BridgeActivity {
     private final Handler okHandler = new Handler(Looper.getMainLooper());
     private final Handler bootHandler = new Handler(Looper.getMainLooper());
     private boolean okLongPressTriggered = false;
+    private boolean deferringCapacitorInit = true;
+    private boolean deferredBootStarted = false;
     private volatile boolean reactReady = false;
     private volatile boolean jsFallbackActive = false;
     private boolean bridgeInitFailed = false;
+
+    private FrameLayout rootHost = null;
+    private FrameLayout webViewHost = null;
+    private View splashOverlay = null;
     private View nativeFallbackView = null;
     private Button primaryFallbackBtn = null;
 
     private final Runnable bootWatchdogRunnable = () -> {
         if (!reactReady && !jsFallbackActive && !isFinishing() && !isDestroyed()) {
-            showNativeHomeFallback("Ambient TV Launcher is running in safe Home mode because the WebView did not finish starting within 3 seconds.");
+            showNativeHomeFallback("Ambient TV Launcher stayed in Safe Home mode because WebView did not finish loading within 3 seconds.");
         }
     };
 
@@ -2803,13 +3021,17 @@ public class MainActivity extends BridgeActivity {
             runOnUiThread(() -> {
                 bootHandler.removeCallbacks(bootWatchdogRunnable);
                 hideNativeHomeFallback();
+                revealWebViewAndDismissSplash(true);
             });
         }
 
         @JavascriptInterface
         public void notifyJsFallbackActive() {
             jsFallbackActive = true;
-            runOnUiThread(() -> bootHandler.removeCallbacks(bootWatchdogRunnable));
+            runOnUiThread(() -> {
+                bootHandler.removeCallbacks(bootWatchdogRunnable);
+                revealWebViewAndDismissSplash(false);
+            });
         }
 
         @JavascriptInterface
@@ -2869,6 +3091,44 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void revealWebViewAndDismissSplash(boolean notifyVisibleEvent) {
+        if (webViewHost != null) {
+            webViewHost.setAlpha(1f);
+        }
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            WebView wv = getBridge().getWebView();
+            wv.requestFocus();
+            if (notifyVisibleEvent) {
+                wv.post(() -> wv.evaluateJavascript(
+                    "document.documentElement.classList.remove('tv-launching');window.dispatchEvent(new CustomEvent('tv-webview-visible'));",
+                    null
+                ));
+            }
+        }
+        dismissNativeSplash();
+    }
+
+    private void dismissNativeSplash() {
+        final View overlay = splashOverlay;
+        if (overlay == null) return;
+        splashOverlay = null;
+        try {
+            overlay.animate()
+                .alpha(0f)
+                .setDuration(180L)
+                .withEndAction(() -> {
+                    if (rootHost != null) {
+                        rootHost.removeView(overlay);
+                    }
+                })
+                .start();
+        } catch (Throwable ignored) {
+            if (rootHost != null) {
+                rootHost.removeView(overlay);
+            }
+        }
+    }
+
     private StateListDrawable createFallbackButtonBackground() {
         GradientDrawable focused = new GradientDrawable();
         focused.setColor(0xFF232C3F);
@@ -2905,8 +3165,10 @@ public class MainActivity extends BridgeActivity {
     private void showNativeHomeFallback(String reason) {
         if (isFinishing() || isDestroyed()) return;
         applySolidWindowBackground();
-        ViewGroup content = findViewById(android.R.id.content);
-        if (content == null) return;
+        dismissNativeSplash();
+
+        ViewGroup host = rootHost != null ? rootHost : findViewById(android.R.id.content);
+        if (host == null) return;
 
         if (nativeFallbackView != null) {
             if (primaryFallbackBtn != null) {
@@ -2977,7 +3239,7 @@ public class MainActivity extends BridgeActivity {
         card.addView(settingsBtn, btnParams);
         card.addView(homeBtn, new LinearLayout.LayoutParams(btnParams));
 
-        content.addView(root);
+        host.addView(root);
         nativeFallbackView = root;
         primaryFallbackBtn = retryBtn;
         retryBtn.requestFocus();
@@ -2986,9 +3248,9 @@ public class MainActivity extends BridgeActivity {
     private void hideNativeHomeFallback() {
         if (nativeFallbackView == null) return;
         try {
-            ViewGroup content = findViewById(android.R.id.content);
-            if (content != null) {
-                content.removeView(nativeFallbackView);
+            ViewGroup parent = (ViewGroup) nativeFallbackView.getParent();
+            if (parent != null) {
+                parent.removeView(nativeFallbackView);
             }
         } catch (Throwable ignored) {
             // Ignore detachment errors
@@ -3059,6 +3321,79 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void setContentView(int layoutResID) {
+        if (deferringCapacitorInit && layoutResID == com.getcapacitor.android.R.layout.capacitor_bridge_layout_main) {
+            // Skip inflating WebView during synchronous onCreate so the native splash draws first frame immediately
+            return;
+        }
+        super.setContentView(layoutResID);
+    }
+
+    @Override
+    protected void load() {
+        if (deferringCapacitorInit) {
+            // Deferred until after the native splash first frame commits
+            return;
+        }
+        super.load();
+    }
+
+    private void startDeferredWebViewBoot() {
+        if (deferredBootStarted || isFinishing() || isDestroyed()) {
+            return;
+        }
+        deferredBootStarted = true;
+
+        try {
+            LayoutInflater.from(this).inflate(
+                com.getcapacitor.android.R.layout.capacitor_bridge_layout_main,
+                webViewHost,
+                true
+            );
+            deferringCapacitorInit = false;
+            super.load();
+
+            if (getBridge() == null) {
+                bridgeInitFailed = true;
+                showNativeHomeFallback("WebView bridge is still initializing on this TV. You can retry or open TV Settings.");
+                return;
+            }
+
+            getBridge().addWebViewListener(new WebViewListener() {
+                @Override
+                public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                    runOnUiThread(() -> showNativeHomeFallback("The WebView renderer closed unexpectedly. Safe Home kept your launcher running."));
+                    return true;
+                }
+            });
+
+            WebView wv = getBridge().getWebView();
+            if (wv == null) {
+                bridgeInitFailed = true;
+                showNativeHomeFallback("WebView could not be attached to the Home screen.");
+                return;
+            }
+
+            wv.setBackgroundColor(LAUNCHER_BG_COLOR);
+            wv.addJavascriptInterface(new AmbientHomeGuard(), "AmbientHomeGuard");
+
+            // Sync lifecycle events that occurred while native splash rendered the first frame
+            if (getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED)) {
+                getBridge().onStart();
+            }
+            if (getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) {
+                getBridge().getApp().fireStatusChange(true);
+                getBridge().onResume();
+            }
+
+            scheduleBootWatchdog();
+        } catch (Throwable ex) {
+            bridgeInitFailed = true;
+            showNativeHomeFallback("WebView setup encountered an error while starting the Home screen.");
+        }
+    }
+
+    @Override
     public void onCreate(Bundle savedInstanceState) {
         try {
             if (getWindow() != null) {
@@ -3077,12 +3412,38 @@ public class MainActivity extends BridgeActivity {
             bridgeInitFailed = true;
         }
 
+        rootHost = new FrameLayout(this);
+        rootHost.setBackgroundColor(LAUNCHER_BG_COLOR);
+        rootHost.setLayoutParams(new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        webViewHost = new FrameLayout(this);
+        webViewHost.setBackgroundColor(LAUNCHER_BG_COLOR);
+        webViewHost.setAlpha(0f);
+        rootHost.addView(webViewHost, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        splashOverlay = LayoutInflater.from(this).inflate(
+            R.layout.native_tv_splash,
+            rootHost,
+            false
+        );
+        rootHost.addView(splashOverlay, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        super.setContentView(rootHost);
         applySolidWindowBackground();
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (nativeFallbackView != null) {
+                if (nativeFallbackView != null || splashOverlay != null) {
                     return;
                 }
                 if (getBridge() != null && getBridge().getWebView() != null) {
@@ -3096,35 +3457,13 @@ public class MainActivity extends BridgeActivity {
             }
         });
 
-        if (bridgeInitFailed || getBridge() == null) {
-            bridgeInitFailed = true;
-            showNativeHomeFallback("WebView is still initializing on this TV. You can retry or open TV Settings.");
+        if (bridgeInitFailed) {
+            showNativeHomeFallback("Launcher startup encountered an error. You can retry or open Android TV Settings.");
             return;
         }
 
-        try {
-            getBridge().addWebViewListener(new WebViewListener() {
-                @Override
-                public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-                    runOnUiThread(() -> showNativeHomeFallback("The WebView renderer closed unexpectedly. Safe Home kept your launcher running."));
-                    return true;
-                }
-            });
-
-            WebView wv = getBridge().getWebView();
-            if (wv != null) {
-                wv.setBackgroundColor(LAUNCHER_BG_COLOR);
-                wv.addJavascriptInterface(new AmbientHomeGuard(), "AmbientHomeGuard");
-                wv.requestFocus();
-                scheduleBootWatchdog();
-            } else {
-                bridgeInitFailed = true;
-                showNativeHomeFallback("WebView could not be attached to the Home screen.");
-            }
-        } catch (Throwable ex) {
-            bridgeInitFailed = true;
-            showNativeHomeFallback("WebView setup encountered an error while starting the Home screen.");
-        }
+        // Wait for the native splash frame to commit before initializing WebView in the background
+        rootHost.postOnAnimation(() -> bootHandler.postDelayed(this::startDeferredWebViewBoot, 60L));
     }
 
     @Override
@@ -3136,6 +3475,8 @@ public class MainActivity extends BridgeActivity {
         }
         if (nativeFallbackView != null && primaryFallbackBtn != null) {
             primaryFallbackBtn.requestFocus();
+        } else if (splashOverlay == null && getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().requestFocus();
         }
     }
 
@@ -3143,6 +3484,9 @@ public class MainActivity extends BridgeActivity {
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (nativeFallbackView != null) {
             return super.dispatchKeyEvent(event);
+        }
+        if (splashOverlay != null) {
+            return true;
         }
         if (isOkKeyCode(event.getKeyCode())) {
             int action = event.getAction();
@@ -3182,7 +3526,7 @@ public class MainActivity extends BridgeActivity {
 }
 `;
   fs.writeFileSync(mainActivityPath, mainActivityJava, 'utf8');
-  console.log('Generated MainActivity.java with Home safe-mode fallback, WebView crash protection, and solid #050608 background.');
+  console.log('Generated MainActivity.java with native instant splash & deferred WebView initialization.');
 }
 
 // Generate Android adaptive launcher icon & 16:9 TV banner VectorDrawables from user SVG logo
@@ -3211,6 +3555,50 @@ if (fs.existsSync(resDir)) {
     }
   }
   console.log('Configured FileProvider cache paths for APK self-updates.');
+
+  const layoutDir = path.join(resDir, 'layout');
+  fs.mkdirSync(layoutDir, { recursive: true });
+  const nativeSplashLayoutXml = `<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FF050608">
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <com.ambient.tvlauncher.RetroTvSplashLogoView
+            android:id="@+id/splash_tv_logo"
+            android:layout_width="168dp"
+            android:layout_height="168dp" />
+
+        <ProgressBar
+            android:id="@+id/splash_progress"
+            style="?android:attr/progressBarStyleSmall"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:layout_marginTop="20dp"
+            android:indeterminate="true"
+            android:indeterminateTint="#FFF8FAFC" />
+
+        <TextView
+            android:id="@+id/splash_status_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Starting Ambient TV..."
+            android:textColor="#99F8FAFC"
+            android:textSize="13sp" />
+    </LinearLayout>
+</FrameLayout>
+`;
+  fs.writeFileSync(path.join(layoutDir, 'native_tv_splash.xml'), nativeSplashLayoutXml, 'utf8');
+  console.log('Generated native_tv_splash.xml layout.');
 
   const drawableDir = path.join(resDir, 'drawable');
   const drawableV24Dir = path.join(resDir, 'drawable-v24');

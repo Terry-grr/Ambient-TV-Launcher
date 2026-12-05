@@ -394,12 +394,29 @@ export default function App() {
   const inputsRefreshInFlightRef = useRef(false);
 
   const isNativeAndroid = isNativeAndroidPlatform();
+  const [webviewVisible, setWebviewVisible] = useState<boolean>(
+    () => typeof window === 'undefined' || !window.AmbientHomeGuard
+  );
   const [tvInputs, setTvInputs] = useState<TvInputDevice[]>(() =>
     isNativeAndroid ? [] : DEFAULT_TV_INPUTS
   );
 
   useEffect(() => {
     window.__notifyAmbientTvReady__?.();
+    if (!window.AmbientHomeGuard) {
+      setWebviewVisible(true);
+      return;
+    }
+    const handleVisible = () => {
+      document.documentElement.classList.remove('tv-launching');
+      setWebviewVisible(true);
+    };
+    window.addEventListener('tv-webview-visible', handleVisible);
+    const safetyTimer = window.setTimeout(handleVisible, 1200);
+    return () => {
+      window.removeEventListener('tv-webview-visible', handleVisible);
+      window.clearTimeout(safetyTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -2093,15 +2110,17 @@ export default function App() {
               ref={dockRef}
               className="relative grid w-full grid-cols-5 gap-2 overflow-visible sm:gap-5"
             >
-              <FerrofluidAura
-                containerRef={dockRef}
-                activeKey={activeHomeKey}
-                getElementByKey={getDockTileEl}
-                intensity={settings.ferrofluidIntensity}
-                borderRadius={12}
-                variant="tile"
-                liteMode={isNativeAndroid}
-              />
+              {webviewVisible && (
+                <FerrofluidAura
+                  containerRef={dockRef}
+                  activeKey={activeHomeKey}
+                  getElementByKey={getDockTileEl}
+                  intensity={settings.ferrofluidIntensity}
+                  borderRadius={12}
+                  variant="tile"
+                  liteMode={isNativeAndroid}
+                />
+              )}
 
               {pinnedApps.map((app, idx) => (
                 <AppTile
