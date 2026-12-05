@@ -199,6 +199,6 @@ export type ModalOverlay =
   | null
   | { type: 'app-action'; appId: string; from: 'default' | 'drawer' }
   | { type: 'app-info'; appId: string }
-  | { type: 'full-settings'; tab: 'general' | 'weather' | 'albums' | 'apps' | 'github' }
+  | { type: 'full-settings'; tab: 'display' | 'weather' | 'albums' | 'apps' | 'github' }
   | { type: 'album-picker' }
   | { type: 'qr-detail' };

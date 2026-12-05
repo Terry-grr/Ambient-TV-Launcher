@@ -1,4 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   Check,
   ChevronDown,
@@ -40,6 +48,11 @@ import { QrCodeSvg } from './QrCodeSvg';
 import { QrPasteModal } from './QrPasteModal';
 import { QrPhotoUploadModal } from './QrPhotoUploadModal';
 
+export interface AlbumPickerHandle {
+  moveFocus: (dir: 'up' | 'down' | 'left' | 'right') => boolean;
+  activateFocused: () => boolean;
+}
+
 interface AlbumPickerModalProps {
   curatedWallpapers: WallpaperItem[];
   localWallpapers: WallpaperItem[];
@@ -55,6 +68,7 @@ interface AlbumPickerModalProps {
   usedWeatherFallback: boolean;
   refreshingCatalog: boolean;
   removedCuratedCount: number;
+  isNativeAndroid?: boolean;
   onToggleSlideshowPool: (poolKey: SlideshowPoolKey) => void;
   onToggleCustomAlbumPool: (albumKey: string) => void;
   onToggleSyncWeather: () => void;
@@ -80,78 +94,107 @@ interface AlbumPickerModalProps {
 
 type AlbumSectionTab = 'images' | 'slideshow' | 'sources';
 
-export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
-  curatedWallpapers,
-  localWallpapers,
-  customUrlWallpapers,
-  activeWallpaperId,
-  slideshowIntervalSec,
-  slideshowPools,
-  customAlbumPools,
-  syncBackgroundToWeather,
-  activeWeatherTag,
-  weatherTagsMap,
-  activePoolCount,
-  usedWeatherFallback,
-  refreshingCatalog,
-  removedCuratedCount,
-  onToggleSlideshowPool,
-  onToggleCustomAlbumPool,
-  onToggleSyncWeather,
-  onToggleImageWeatherTag,
-  onRefreshCatalog,
-  onRestoreCuratedWallpapers,
-  onSelectWallpaper,
-  onUploadFiles,
-  onDeleteLocalPhoto,
-  onHideCuratedWallpaper,
-  onClearLocalAlbum,
-  onAddCustomUrl,
-  onRemoveCustomUrl,
-  onChangeSlideshowInterval,
-  onUpdateWallpaperMeta,
-  onClose,
-}) => {
-  const folderInputRef = useRef<HTMLInputElement | null>(null);
-  const multiPhotoInputRef = useRef<HTMLInputElement | null>(null);
-  const categoryBtnRef = useRef<HTMLButtonElement | null>(null);
-  const weatherBtnRef = useRef<HTMLButtonElement | null>(null);
-  const [sectionTab, setSectionTab] = useState<AlbumSectionTab>('images');
-  const [browseFilter, setBrowseFilter] = useState<AlbumBrowseFilter>('all');
-  const [weatherFilter, setWeatherFilter] = useState<'all' | 'matches-now' | WeatherTag>('all');
-  const [openFilterMenu, setOpenFilterMenu] = useState<'category' | 'weather' | null>(null);
-  const [actionCardId, setActionCardId] = useState<string | null>(null);
-  const [editingTagsId, setEditingTagsId] = useState<string | null>(null);
-  const [editTitle, setEditTitle] = useState('');
-  const [editCreator, setEditCreator] = useState('');
-  const [editAlbum, setEditAlbum] = useState('');
-  const [brokenIds, setBrokenIds] = useState<Record<string, boolean>>({});
-  const [localAlbumInput, setLocalAlbumInput] = useState('');
-  const [urlInput, setUrlInput] = useState('');
-  const [titleInput, setTitleInput] = useState('');
-  const [creatorInput, setCreatorInput] = useState('');
-  const [urlAlbumInput, setUrlAlbumInput] = useState('');
-  const [urlError, setUrlError] = useState<string | null>(null);
-  const [urlPasteNotice, setUrlPasteNotice] = useState<string | null>(null);
-  const [showUrlQrModal, setShowUrlQrModal] = useState(false);
-  const [showPhotoQrModal, setShowPhotoQrModal] = useState(false);
-  const [photoQrNotice, setPhotoQrNotice] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const customUrlAddBtnRef = useRef<HTMLButtonElement | null>(null);
-  const customUrlQrBtnRef = useRef<HTMLButtonElement | null>(null);
-  const localPhotoQrBtnRef = useRef<HTMLButtonElement | null>(null);
+export const AlbumPickerModal = forwardRef<
+  AlbumPickerHandle,
+  AlbumPickerModalProps
+>(
+  (
+    {
+      curatedWallpapers,
+      localWallpapers,
+      customUrlWallpapers,
+      activeWallpaperId,
+      slideshowIntervalSec,
+      slideshowPools,
+      customAlbumPools,
+      syncBackgroundToWeather,
+      activeWeatherTag,
+      weatherTagsMap,
+      activePoolCount,
+      usedWeatherFallback,
+      refreshingCatalog,
+      removedCuratedCount,
+      isNativeAndroid = false,
+      onToggleSlideshowPool,
+      onToggleCustomAlbumPool,
+      onToggleSyncWeather,
+      onToggleImageWeatherTag,
+      onRefreshCatalog,
+      onRestoreCuratedWallpapers,
+      onSelectWallpaper,
+      onUploadFiles,
+      onDeleteLocalPhoto,
+      onHideCuratedWallpaper,
+      onClearLocalAlbum,
+      onAddCustomUrl,
+      onRemoveCustomUrl,
+      onChangeSlideshowInterval,
+      onUpdateWallpaperMeta,
+      onClose,
+    },
+    ref
+  ) => {
+    const folderInputRef = useRef<HTMLInputElement | null>(null);
+    const multiPhotoInputRef = useRef<HTMLInputElement | null>(null);
+    const categoryBtnRef = useRef<HTMLButtonElement | null>(null);
+    const weatherBtnRef = useRef<HTMLButtonElement | null>(null);
+    const bodyRef = useRef<HTMLDivElement | null>(null);
+    const controlRefs = useRef<Record<string, HTMLElement | null>>({});
+    const setControlRef = useCallback(
+      (id: string) => (el: HTMLElement | null) => {
+        controlRefs.current[id] = el;
+      },
+      []
+    );
 
-  const focusCardById = useCallback((cardId: string) => {
-    requestAnimationFrame(() => {
-      const el = Array.from(
-        document.querySelectorAll<HTMLElement>('[data-album-card]')
-      ).find((node) => node.dataset.albumCard === cardId);
-      if (el) {
-        el.focus({ preventScroll: true });
-        el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      }
-    });
-  }, []);
+    const [sectionTab, setSectionTab] = useState<AlbumSectionTab>('images');
+    const [focusedId, setFocusedId] = useState<string>('ap-tab-images');
+    const focusedIdRef = useRef<string>('ap-tab-images');
+    focusedIdRef.current = focusedId;
+    const setFocus = useCallback((nextId: string) => {
+      focusedIdRef.current = nextId;
+      setFocusedId(nextId);
+    }, []);
+
+    const [browseFilter, setBrowseFilter] = useState<AlbumBrowseFilter>('all');
+    const [weatherFilter, setWeatherFilter] = useState<'all' | 'matches-now' | WeatherTag>('all');
+    const [openFilterMenu, setOpenFilterMenu] = useState<'category' | 'weather' | null>(null);
+    const [actionCardId, setActionCardId] = useState<string | null>(null);
+    const [editingTagsId, setEditingTagsId] = useState<string | null>(null);
+    const [editTitle, setEditTitle] = useState('');
+    const [editCreator, setEditCreator] = useState('');
+    const [editAlbum, setEditAlbum] = useState('');
+    const [brokenIds, setBrokenIds] = useState<Record<string, boolean>>({});
+    const [localAlbumInput, setLocalAlbumInput] = useState('');
+    const [urlInput, setUrlInput] = useState('');
+    const [titleInput, setTitleInput] = useState('');
+    const [creatorInput, setCreatorInput] = useState('');
+    const [urlAlbumInput, setUrlAlbumInput] = useState('');
+    const [urlError, setUrlError] = useState<string | null>(null);
+    const [urlPasteNotice, setUrlPasteNotice] = useState<string | null>(null);
+    const [showUrlQrModal, setShowUrlQrModal] = useState(false);
+    const [showPhotoQrModal, setShowPhotoQrModal] = useState(false);
+    const [photoQrNotice, setPhotoQrNotice] = useState<string | null>(null);
+    const [uploading, setUploading] = useState(false);
+    const customUrlAddBtnRef = useRef<HTMLButtonElement | null>(null);
+    const customUrlQrBtnRef = useRef<HTMLButtonElement | null>(null);
+    const localPhotoQrBtnRef = useRef<HTMLButtonElement | null>(null);
+
+    const focusCardById = useCallback(
+      (cardId: string) => {
+        setFocus(`ap-card-${cardId}`);
+        requestAnimationFrame(() => {
+          const el = Array.from(
+            document.querySelectorAll<HTMLElement>('[data-album-card]')
+          ).find((node) => node.dataset.albumCard === cardId);
+          if (el) {
+            el.focus({ preventScroll: true });
+            el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          }
+        });
+      },
+      [setFocus]
+    );
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -237,6 +280,11 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
             ? categoryBtnRef.current
             : weatherBtnRef.current;
         setOpenFilterMenu(null);
+        if (openFilterMenu === 'category') {
+          setFocus('ap-filter-category');
+        } else {
+          setFocus('ap-filter-weather');
+        }
         requestAnimationFrame(() => trigger?.focus({ preventScroll: true }));
         return;
       }
@@ -442,12 +490,211 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
     { id: 'sources', label: 'Local & URLs', icon: LinkIcon },
   ];
 
+  const hasSubDialog = Boolean(
+    openFilterMenu || editingTagsId || actionCardId || showUrlQrModal || showPhotoQrModal
+  );
+
+  const getNavigationRows = useCallback((): string[][] => {
+    const cols = typeof window !== 'undefined' && window.innerWidth >= 640 ? 3 : 2;
+    const rows: string[][] = [
+      ['ap-close'],
+      ['ap-tab-images', 'ap-tab-slideshow', 'ap-tab-sources'],
+    ];
+
+    if (sectionTab === 'images') {
+      const filterRow = ['ap-filter-category', 'ap-filter-weather'];
+      if (!refreshingCatalog) {
+        filterRow.push('ap-pull-more');
+      }
+      rows.push(filterRow);
+      for (let i = 0; i < visibleWallpapers.length; i += cols) {
+        rows.push(
+          visibleWallpapers.slice(i, i + cols).map((w) => `ap-card-${w.id}`)
+        );
+      }
+    } else if (sectionTab === 'slideshow') {
+      rows.push(['ap-sync-weather']);
+      rows.push([
+        'ap-interval-0',
+        'ap-interval-20',
+        'ap-interval-45',
+        'ap-interval-90',
+        'ap-interval-120',
+        'ap-interval-180',
+        'ap-interval-240',
+        'ap-interval--1',
+      ]);
+      if (removedCuratedCount > 0) {
+        rows.push(['ap-restore-curated']);
+      }
+      const poolKeys = Object.keys(SLIDESHOW_POOL_LABELS) as SlideshowPoolKey[];
+      for (let i = 0; i < poolKeys.length; i += cols) {
+        rows.push(poolKeys.slice(i, i + cols).map((k) => `ap-pool-${k}`));
+      }
+      for (let i = 0; i < namedAlbums.length; i += cols) {
+        rows.push(namedAlbums.slice(i, i + cols).map((a) => `ap-custom-album-${a.key}`));
+      }
+    } else if (sectionTab === 'sources') {
+      const localBtns: string[] = [];
+      if (!uploading) {
+        localBtns.push(
+          'ap-local-select-photos',
+          'ap-local-select-folder',
+          'ap-local-phone-qr'
+        );
+      }
+      if (localWallpapers.length > 0) {
+        localBtns.push('ap-local-clear');
+      }
+      if (localBtns.length > 0) {
+        rows.push(localBtns);
+      }
+      rows.push(['ap-local-album-input']);
+      rows.push(['ap-url-input', 'ap-url-qr', 'ap-url-add']);
+      if (typeof window !== 'undefined' && window.innerWidth >= 640) {
+        rows.push([
+          'ap-url-title-input',
+          'ap-url-author-input',
+          'ap-url-album-input',
+        ]);
+      } else {
+        rows.push(['ap-url-title-input']);
+        rows.push(['ap-url-author-input']);
+        rows.push(['ap-url-album-input']);
+      }
+    }
+    return rows.filter((row) => row.length > 0);
+  }, [
+    sectionTab,
+    refreshingCatalog,
+    visibleWallpapers,
+    removedCuratedCount,
+    namedAlbums,
+    uploading,
+    localWallpapers.length,
+  ]);
+
+  useEffect(() => {
+    if (hasSubDialog) return;
+    const rows = getNavigationRows();
+    const allIds = rows.flat();
+    const targetId = allIds.includes(focusedId) ? focusedId : `ap-tab-${sectionTab}`;
+    if (targetId !== focusedId) {
+      focusedIdRef.current = targetId;
+      setFocusedId(targetId);
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => {
+      const el = controlRefs.current[targetId];
+      if (!el) return;
+      if (el instanceof HTMLInputElement && el.dataset.tvTextEditing !== 'true') {
+        el.readOnly = true;
+      }
+      if (document.activeElement !== el) {
+        el.focus({ preventScroll: true });
+      }
+      if (targetId === 'ap-close' || targetId.startsWith('ap-tab-')) {
+        bodyRef.current?.scrollTo({
+          top: 0,
+          behavior: isNativeAndroid ? 'auto' : 'smooth',
+        });
+      } else {
+        el.scrollIntoView({
+          block: 'nearest',
+          inline: 'nearest',
+          behavior: isNativeAndroid ? 'auto' : 'smooth',
+        });
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [hasSubDialog, focusedId, sectionTab, getNavigationRows, isNativeAndroid]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      moveFocus: (dir) => {
+        if (hasSubDialog) return false;
+        const rows = getNavigationRows();
+        const curId = focusedIdRef.current;
+
+        let r = -1;
+        let c = -1;
+        for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
+          const colIdx = rows[rowIdx].indexOf(curId);
+          if (colIdx !== -1) {
+            r = rowIdx;
+            c = colIdx;
+            break;
+          }
+        }
+        if (r === -1) {
+          setFocus(`ap-tab-${sectionTab}`);
+          return true;
+        }
+
+        let nextId: string | null = null;
+        if (dir === 'left') {
+          if (c > 0) {
+            nextId = rows[r][c - 1];
+          }
+        } else if (dir === 'right') {
+          if (c < rows[r].length - 1) {
+            nextId = rows[r][c + 1];
+          }
+        } else if (dir === 'down') {
+          if (r === 0) {
+            nextId = `ap-tab-${sectionTab}`;
+          } else if (r === 1) {
+            nextId = rows[2]?.[0] ?? null;
+          } else if (r < rows.length - 1) {
+            const nextRow = rows[r + 1];
+            nextId = nextRow[Math.min(c, nextRow.length - 1)] ?? null;
+          }
+        } else if (dir === 'up') {
+          if (r === 1) {
+            nextId = rows[0][0] ?? null;
+          } else if (r === 2) {
+            nextId = `ap-tab-${sectionTab}`;
+          } else if (r > 2) {
+            const prevRow = rows[r - 1];
+            nextId = prevRow[Math.min(c, prevRow.length - 1)] ?? null;
+          }
+        }
+
+        if (nextId && nextId !== curId) {
+          setFocus(nextId);
+          if (nextId.startsWith('ap-tab-')) {
+            const nextTab = nextId.slice('ap-tab-'.length) as AlbumSectionTab;
+            if (nextTab !== sectionTab) {
+              setActionCardId(null);
+              setOpenFilterMenu(null);
+              setSectionTab(nextTab);
+            }
+          }
+        }
+        return true;
+      },
+      activateFocused: () => {
+        if (hasSubDialog) return false;
+        const el = controlRefs.current[focusedIdRef.current];
+        if (!el) return false;
+        if (el instanceof HTMLInputElement) {
+          return false;
+        }
+        el.click();
+        return true;
+      },
+    }),
+    [hasSubDialog, getNavigationRows, sectionTab, setFocus]
+  );
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label="Background Album Picker"
+      data-react-focus-managed="true"
     >
       <div className="tv-surface flex max-h-[86vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-white/15 bg-[#0F121A]/95 shadow-2xl backdrop-blur-2xl">
         {/* Header */}
@@ -461,9 +708,15 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
             </p>
           </div>
           <button
+            ref={setControlRef('ap-close')}
             type="button"
             data-dialog-close="true"
-            onClick={onClose}
+            data-tv-focus={focusedId === 'ap-close' ? 'true' : undefined}
+            onFocus={() => setFocus('ap-close')}
+            onClick={() => {
+              setFocus('ap-close');
+              onClose();
+            }}
             aria-label="Close Background Albums"
             className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
           >
@@ -480,13 +733,25 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
           {topTabs.map((t) => {
             const Icon = t.icon;
             const active = sectionTab === t.id;
+            const controlId = `ap-tab-${t.id}`;
             return (
               <button
+                ref={setControlRef(controlId)}
                 key={t.id}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                data-tv-focus={focusedId === controlId ? 'true' : undefined}
+                onFocus={() => {
+                  setFocus(controlId);
+                  if (sectionTab !== t.id) {
+                    setActionCardId(null);
+                    setOpenFilterMenu(null);
+                    setSectionTab(t.id);
+                  }
+                }}
                 onClick={() => {
+                  setFocus(controlId);
                   setActionCardId(null);
                   setOpenFilterMenu(null);
                   setSectionTab(t.id);
@@ -505,18 +770,24 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
         </div>
 
         {/* Scrollable Section Body */}
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-6 sm:p-5 sm:pb-6">
+        <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto p-4 pb-6 sm:p-5 sm:pb-6">
           {sectionTab === 'images' && (
             <div className="space-y-4">
               {/* Compact 3-stop Filter Row */}
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
-                  ref={categoryBtnRef}
+                  ref={(el) => {
+                    categoryBtnRef.current = el;
+                    controlRefs.current['ap-filter-category'] = el;
+                  }}
                   type="button"
                   aria-haspopup="listbox"
                   aria-expanded={openFilterMenu === 'category'}
                   aria-label="Filter by album category"
+                  data-tv-focus={focusedId === 'ap-filter-category' ? 'true' : undefined}
+                  onFocus={() => setFocus('ap-filter-category')}
                   onClick={() => {
+                    setFocus('ap-filter-category');
                     setActionCardId(null);
                     setOpenFilterMenu('category');
                   }}
@@ -527,12 +798,18 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                 </button>
 
                 <button
-                  ref={weatherBtnRef}
+                  ref={(el) => {
+                    weatherBtnRef.current = el;
+                    controlRefs.current['ap-filter-weather'] = el;
+                  }}
                   type="button"
                   aria-haspopup="listbox"
                   aria-expanded={openFilterMenu === 'weather'}
                   aria-label="Filter by weather tag"
+                  data-tv-focus={focusedId === 'ap-filter-weather' ? 'true' : undefined}
+                  onFocus={() => setFocus('ap-filter-weather')}
                   onClick={() => {
+                    setFocus('ap-filter-weather');
                     setActionCardId(null);
                     setOpenFilterMenu('weather');
                   }}
@@ -543,9 +820,13 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                 </button>
 
                 <button
+                  ref={setControlRef('ap-pull-more')}
                   type="button"
                   disabled={refreshingCatalog}
+                  data-tv-focus={focusedId === 'ap-pull-more' ? 'true' : undefined}
+                  onFocus={() => setFocus('ap-pull-more')}
                   onClick={() => {
+                    setFocus('ap-pull-more');
                     setActionCardId(null);
                     void onRefreshCatalog(refreshCategory);
                   }}
@@ -600,10 +881,16 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                         }`}
                       >
                         <button
+                          ref={setControlRef(`ap-card-${item.id}`)}
                           type="button"
                           data-album-card={item.id}
+                          data-tv-focus={focusedId === `ap-card-${item.id}` ? 'true' : undefined}
                           tabIndex={isActionOpen ? -1 : 0}
-                          onClick={() => setActionCardId(item.id)}
+                          onFocus={() => setFocus(`ap-card-${item.id}`)}
+                          onClick={() => {
+                            setFocus(`ap-card-${item.id}`);
+                            setActionCardId(item.id);
+                          }}
                           aria-label={`${item.title}. ${isSelected ? 'Currently active. ' : ''}Press OK for options`}
                           className="block w-full overflow-hidden rounded-2xl text-left"
                         >
@@ -712,6 +999,7 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                                 if (nextNeighbor) {
                                   focusCardById(nextNeighbor);
                                 } else {
+                                  setFocus('ap-filter-category');
                                   requestAnimationFrame(() =>
                                     categoryBtnRef.current?.focus({ preventScroll: true })
                                   );
@@ -756,8 +1044,14 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                   </div>
                 </div>
                 <button
+                  ref={setControlRef('ap-sync-weather')}
                   type="button"
-                  onClick={onToggleSyncWeather}
+                  data-tv-focus={focusedId === 'ap-sync-weather' ? 'true' : undefined}
+                  onFocus={() => setFocus('ap-sync-weather')}
+                  onClick={() => {
+                    setFocus('ap-sync-weather');
+                    onToggleSyncWeather();
+                  }}
                   className={`min-h-[40px] shrink-0 rounded-xl px-4 text-xs font-semibold transition-colors ${
                     syncBackgroundToWeather
                       ? 'bg-white text-[#07080A]'
@@ -792,20 +1086,29 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                     { sec: 180, label: '180s' },
                     { sec: 240, label: '240s' },
                     { sec: -1, label: 'Indefinite' },
-                  ].map((opt) => (
-                    <button
-                      key={opt.sec}
-                      type="button"
-                      onClick={() => onChangeSlideshowInterval(opt.sec)}
-                      className={`min-h-[38px] whitespace-nowrap rounded-xl px-3 text-xs font-medium transition-colors ${
-                        slideshowIntervalSec === opt.sec
-                          ? 'bg-white font-semibold text-[#07080A]'
-                          : 'border border-white/15 bg-white/5 text-white/75 hover:bg-white/12'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                  ].map((opt) => {
+                    const controlId = `ap-interval-${opt.sec}`;
+                    return (
+                      <button
+                        ref={setControlRef(controlId)}
+                        key={opt.sec}
+                        type="button"
+                        data-tv-focus={focusedId === controlId ? 'true' : undefined}
+                        onFocus={() => setFocus(controlId)}
+                        onClick={() => {
+                          setFocus(controlId);
+                          onChangeSlideshowInterval(opt.sec);
+                        }}
+                        className={`min-h-[38px] whitespace-nowrap rounded-xl px-3 text-xs font-medium transition-colors ${
+                          slideshowIntervalSec === opt.sec
+                            ? 'bg-white font-semibold text-[#07080A]'
+                            : 'border border-white/15 bg-white/5 text-white/75 hover:bg-white/12'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -822,8 +1125,14 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                   </div>
                   {removedCuratedCount > 0 && (
                     <button
+                      ref={setControlRef('ap-restore-curated')}
                       type="button"
-                      onClick={onRestoreCuratedWallpapers}
+                      data-tv-focus={focusedId === 'ap-restore-curated' ? 'true' : undefined}
+                      onFocus={() => setFocus('ap-restore-curated')}
+                      onClick={() => {
+                        setFocus('ap-sync-weather');
+                        onRestoreCuratedWallpapers();
+                      }}
                       className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white/90 hover:bg-white/15"
                     >
                       Restore Removed ({removedCuratedCount})
@@ -835,6 +1144,7 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                   {(Object.keys(SLIDESHOW_POOL_LABELS) as SlideshowPoolKey[]).map(
                     (key) => {
                       const checked = slideshowPools[key];
+                      const controlId = `ap-pool-${key}`;
                       const poolLabel =
                         namedAlbums.length > 0 &&
                         (key === 'local-album' || key === 'custom-urls')
@@ -842,11 +1152,17 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                           : SLIDESHOW_POOL_LABELS[key];
                       return (
                         <button
+                          ref={setControlRef(controlId)}
                           key={key}
                           type="button"
                           role="checkbox"
                           aria-checked={checked}
-                          onClick={() => onToggleSlideshowPool(key)}
+                          data-tv-focus={focusedId === controlId ? 'true' : undefined}
+                          onFocus={() => setFocus(controlId)}
+                          onClick={() => {
+                            setFocus(controlId);
+                            onToggleSlideshowPool(key);
+                          }}
                           className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
                             checked
                               ? 'border-white/35 bg-white/12 text-white'
@@ -884,13 +1200,20 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                     <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                       {namedAlbums.map((album) => {
                         const checked = customAlbumPools[album.key] !== false;
+                        const controlId = `ap-custom-album-${album.key}`;
                         return (
                           <button
+                            ref={setControlRef(controlId)}
                             key={album.key}
                             type="button"
                             role="checkbox"
                             aria-checked={checked}
-                            onClick={() => onToggleCustomAlbumPool(album.key)}
+                            data-tv-focus={focusedId === controlId ? 'true' : undefined}
+                            onFocus={() => setFocus(controlId)}
+                            onClick={() => {
+                              setFocus(controlId);
+                              onToggleCustomAlbumPool(album.key);
+                            }}
                             className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
                               checked
                                 ? 'border-white/35 bg-white/12 text-white'
@@ -938,9 +1261,15 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button
+                      ref={setControlRef('ap-local-select-photos')}
                       type="button"
                       disabled={uploading}
-                      onClick={() => multiPhotoInputRef.current?.click()}
+                      data-tv-focus={focusedId === 'ap-local-select-photos' ? 'true' : undefined}
+                      onFocus={() => setFocus('ap-local-select-photos')}
+                      onClick={() => {
+                        setFocus('ap-local-select-photos');
+                        multiPhotoInputRef.current?.click();
+                      }}
                       className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90 disabled:opacity-50"
                     >
                       <ImagePlus size={15} />
@@ -948,9 +1277,15 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                     </button>
 
                     <button
+                      ref={setControlRef('ap-local-select-folder')}
                       type="button"
                       disabled={uploading}
-                      onClick={() => folderInputRef.current?.click()}
+                      data-tv-focus={focusedId === 'ap-local-select-folder' ? 'true' : undefined}
+                      onFocus={() => setFocus('ap-local-select-folder')}
+                      onClick={() => {
+                        setFocus('ap-local-select-folder');
+                        folderInputRef.current?.click();
+                      }}
                       className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-white/20 bg-white/8 px-4 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-50"
                     >
                       <FolderOpen size={15} />
@@ -958,10 +1293,16 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                     </button>
 
                     <button
-                      ref={localPhotoQrBtnRef}
+                      ref={(el) => {
+                        localPhotoQrBtnRef.current = el;
+                        controlRefs.current['ap-local-phone-qr'] = el;
+                      }}
                       type="button"
                       disabled={uploading}
+                      data-tv-focus={focusedId === 'ap-local-phone-qr' ? 'true' : undefined}
+                      onFocus={() => setFocus('ap-local-phone-qr')}
                       onClick={() => {
+                        setFocus('ap-local-phone-qr');
                         setPhotoQrNotice(null);
                         setShowPhotoQrModal(true);
                       }}
@@ -973,8 +1314,14 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
 
                     {localWallpapers.length > 0 && (
                       <button
+                        ref={setControlRef('ap-local-clear')}
                         type="button"
-                        onClick={() => void onClearLocalAlbum()}
+                        data-tv-focus={focusedId === 'ap-local-clear' ? 'true' : undefined}
+                        onFocus={() => setFocus('ap-local-clear')}
+                        onClick={() => {
+                          setFocus('ap-local-select-photos');
+                          void onClearLocalAlbum();
+                        }}
                         className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-red-400/25 bg-red-500/10 px-3.5 text-xs font-medium text-red-200 hover:bg-red-500/20"
                       >
                         <Trash2 size={14} />
@@ -986,8 +1333,11 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
 
                 <div className="mt-3 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
                   <input
+                    ref={setControlRef('ap-local-album-input')}
                     type="text"
                     value={localAlbumInput}
+                    data-tv-focus={focusedId === 'ap-local-album-input' ? 'true' : undefined}
+                    onFocus={() => setFocus('ap-local-album-input')}
                     onChange={(e) => setLocalAlbumInput(e.target.value)}
                     maxLength={48}
                     placeholder="Album (optional, e.g. Autumn, Holiday)"
@@ -1052,6 +1402,7 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                   setCreatorInput('');
                   setUrlAlbumInput('');
                   setBrowseFilter(albumKey ? `album:${albumKey}` : 'custom-urls');
+                  setFocus('ap-tab-images');
                   setSectionTab('images');
                 }}
                 className="space-y-3 rounded-2xl border border-white/12 bg-white/[0.04] p-4"
@@ -1067,9 +1418,12 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
 
                 <div className="flex flex-col gap-2.5 sm:flex-row">
                   <input
+                    ref={setControlRef('ap-url-input')}
                     type="text"
                     inputMode="url"
                     value={urlInput}
+                    data-tv-focus={focusedId === 'ap-url-input' ? 'true' : undefined}
+                    onFocus={() => setFocus('ap-url-input')}
                     onChange={(e) => {
                       setUrlInput(e.target.value);
                       if (urlError) setUrlError(null);
@@ -1080,17 +1434,31 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                     className="min-h-[44px] flex-1 rounded-xl border border-white/15 bg-black/40 px-3.5 text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
                   />
                   <button
-                    ref={customUrlQrBtnRef}
+                    ref={(el) => {
+                      customUrlQrBtnRef.current = el;
+                      controlRefs.current['ap-url-qr'] = el;
+                    }}
                     type="button"
-                    onClick={() => setShowUrlQrModal(true)}
+                    data-tv-focus={focusedId === 'ap-url-qr' ? 'true' : undefined}
+                    onFocus={() => setFocus('ap-url-qr')}
+                    onClick={() => {
+                      setFocus('ap-url-qr');
+                      setShowUrlQrModal(true);
+                    }}
                     className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3.5 text-xs font-medium text-white hover:bg-white/15"
                   >
                     <QrCode size={14} />
                     <span>Phone QR</span>
                   </button>
                   <button
-                    ref={customUrlAddBtnRef}
+                    ref={(el) => {
+                      customUrlAddBtnRef.current = el;
+                      controlRefs.current['ap-url-add'] = el;
+                    }}
                     type="submit"
+                    data-tv-focus={focusedId === 'ap-url-add' ? 'true' : undefined}
+                    onFocus={() => setFocus('ap-url-add')}
+                    onClick={() => setFocus('ap-url-add')}
                     className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
                   >
                     <LinkIcon size={14} />
@@ -1105,8 +1473,11 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
 
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <input
+                    ref={setControlRef('ap-url-title-input')}
                     type="text"
                     value={titleInput}
+                    data-tv-focus={focusedId === 'ap-url-title-input' ? 'true' : undefined}
+                    onFocus={() => setFocus('ap-url-title-input')}
                     onChange={(e) => setTitleInput(e.target.value)}
                     maxLength={80}
                     placeholder="Title (optional)"
@@ -1114,8 +1485,11 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                     className="min-h-[40px] rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
                   />
                   <input
+                    ref={setControlRef('ap-url-author-input')}
                     type="text"
                     value={creatorInput}
+                    data-tv-focus={focusedId === 'ap-url-author-input' ? 'true' : undefined}
+                    onFocus={() => setFocus('ap-url-author-input')}
                     onChange={(e) => setCreatorInput(e.target.value)}
                     maxLength={64}
                     placeholder="Author (optional)"
@@ -1123,8 +1497,11 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                     className="min-h-[40px] rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
                   />
                   <input
+                    ref={setControlRef('ap-url-album-input')}
                     type="text"
                     value={urlAlbumInput}
+                    data-tv-focus={focusedId === 'ap-url-album-input' ? 'true' : undefined}
+                    onFocus={() => setFocus('ap-url-album-input')}
                     onChange={(e) => setUrlAlbumInput(e.target.value)}
                     maxLength={48}
                     placeholder="Album (optional, e.g. Autumn)"
@@ -1141,118 +1518,130 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
       {/* Category & Weather Filter Dropdown Sub-Dialogs (OK-openable & D-pad navigable) */}
       {openFilterMenu && (
         <div
-          onClick={() => {
-            const trigger =
+            onClick={() => {
+              const trigger =
+                openFilterMenu === 'category'
+                  ? categoryBtnRef.current
+                  : weatherBtnRef.current;
+              const targetFocusId =
+                openFilterMenu === 'category'
+                  ? 'ap-filter-category'
+                  : 'ap-filter-weather';
+              setOpenFilterMenu(null);
+              setFocus(targetFocusId);
+              requestAnimationFrame(() => trigger?.focus({ preventScroll: true }));
+            }}
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+            role="dialog"
+            aria-modal="true"
+            aria-label={
               openFilterMenu === 'category'
-                ? categoryBtnRef.current
-                : weatherBtnRef.current;
-            setOpenFilterMenu(null);
-            requestAnimationFrame(() => trigger?.focus({ preventScroll: true }));
-          }}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
-          role="dialog"
-          aria-modal="true"
-          aria-label={
-            openFilterMenu === 'category'
-              ? 'Select Album Category'
-              : 'Select Weather Filter'
-          }
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="tv-surface flex max-h-[80vh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-white/20 bg-[#111520]/95 shadow-2xl backdrop-blur-2xl"
+                ? 'Select Album Category'
+                : 'Select Weather Filter'
+            }
           >
-            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-5 py-4">
-              <h3 className="font-display text-sm font-semibold text-white sm:text-base">
-                {openFilterMenu === 'category'
-                  ? 'Filter by Category'
-                  : 'Filter by Weather'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => {
-                  const trigger =
-                    openFilterMenu === 'category'
-                      ? categoryBtnRef.current
-                      : weatherBtnRef.current;
-                  setOpenFilterMenu(null);
-                  requestAnimationFrame(() => trigger?.focus({ preventScroll: true }));
-                }}
-                aria-label="Close filter dropdown"
-                className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
-              >
-                <X size={17} />
-              </button>
-            </div>
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="tv-surface flex max-h-[80vh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-white/20 bg-[#111520]/95 shadow-2xl backdrop-blur-2xl"
+            >
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-5 py-4">
+                <h3 className="font-display text-sm font-semibold text-white sm:text-base">
+                  {openFilterMenu === 'category'
+                    ? 'Filter by Category'
+                    : 'Filter by Weather'}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const trigger =
+                      openFilterMenu === 'category'
+                        ? categoryBtnRef.current
+                        : weatherBtnRef.current;
+                    const targetFocusId =
+                      openFilterMenu === 'category'
+                        ? 'ap-filter-category'
+                        : 'ap-filter-weather';
+                    setOpenFilterMenu(null);
+                    setFocus(targetFocusId);
+                    requestAnimationFrame(() => trigger?.focus({ preventScroll: true }));
+                  }}
+                  aria-label="Close filter dropdown"
+                  className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
+                >
+                  <X size={17} />
+                </button>
+              </div>
 
-            <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-3.5 sm:p-4">
-              {openFilterMenu === 'category'
-                ? categoryOptions.map((opt) => {
-                    const selected = browseFilter === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        data-autofocus={selected ? 'true' : undefined}
-                        onClick={() => {
-                          setBrowseFilter(opt.value);
-                          setActionCardId(null);
-                          setOpenFilterMenu(null);
-                          requestAnimationFrame(() =>
-                            categoryBtnRef.current?.focus({ preventScroll: true })
-                          );
-                        }}
-                        className={`flex min-h-[42px] w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-left text-xs transition-colors sm:text-sm ${
-                          selected
-                            ? 'bg-white font-semibold text-[#07080A]'
-                            : 'bg-white/5 text-white/85 hover:bg-white/12 hover:text-white'
-                        }`}
-                      >
-                        <span className="flex min-w-0 flex-1 items-center gap-2 truncate">
-                          {selected && <Check size={14} strokeWidth={2.8} className="shrink-0" />}
-                          <span className="truncate">{opt.label}</span>
-                        </span>
-                        <span
-                          className={`shrink-0 text-xs tabular-nums ${
-                            selected ? 'text-[#07080A]/75' : 'text-white/50'
+              <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-3.5 sm:p-4">
+                {openFilterMenu === 'category'
+                  ? categoryOptions.map((opt) => {
+                      const selected = browseFilter === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          data-autofocus={selected ? 'true' : undefined}
+                          onClick={() => {
+                            setBrowseFilter(opt.value);
+                            setActionCardId(null);
+                            setOpenFilterMenu(null);
+                            setFocus('ap-filter-category');
+                            requestAnimationFrame(() =>
+                              categoryBtnRef.current?.focus({ preventScroll: true })
+                            );
+                          }}
+                          className={`flex min-h-[42px] w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-left text-xs transition-colors sm:text-sm ${
+                            selected
+                              ? 'bg-white font-semibold text-[#07080A]'
+                              : 'bg-white/5 text-white/85 hover:bg-white/12 hover:text-white'
                           }`}
                         >
-                          {opt.count}
-                        </span>
-                      </button>
-                    );
-                  })
-                : weatherOptions.map((opt) => {
-                    const selected = weatherFilter === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        data-autofocus={selected ? 'true' : undefined}
-                        onClick={() => {
-                          setWeatherFilter(opt.value);
-                          setActionCardId(null);
-                          setOpenFilterMenu(null);
-                          requestAnimationFrame(() =>
-                            weatherBtnRef.current?.focus({ preventScroll: true })
-                          );
-                        }}
-                        className={`flex min-h-[42px] w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-left text-xs transition-colors sm:text-sm ${
-                          selected
-                            ? 'bg-white font-semibold text-[#07080A]'
-                            : 'bg-white/5 text-white/85 hover:bg-white/12 hover:text-white'
-                        }`}
-                      >
-                        <span className="flex min-w-0 flex-1 items-center gap-2 truncate">
-                          {selected && <Check size={14} strokeWidth={2.8} className="shrink-0" />}
-                          <span className="truncate">{opt.label}</span>
-                        </span>
-                      </button>
-                    );
-                  })}
+                          <span className="flex min-w-0 flex-1 items-center gap-2 truncate">
+                            {selected && <Check size={14} strokeWidth={2.8} className="shrink-0" />}
+                            <span className="truncate">{opt.label}</span>
+                          </span>
+                          <span
+                            className={`shrink-0 text-xs tabular-nums ${
+                              selected ? 'text-[#07080A]/75' : 'text-white/50'
+                            }`}
+                          >
+                            {opt.count}
+                          </span>
+                        </button>
+                      );
+                    })
+                  : weatherOptions.map((opt) => {
+                      const selected = weatherFilter === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          data-autofocus={selected ? 'true' : undefined}
+                          onClick={() => {
+                            setWeatherFilter(opt.value);
+                            setActionCardId(null);
+                            setOpenFilterMenu(null);
+                            setFocus('ap-filter-weather');
+                            requestAnimationFrame(() =>
+                              weatherBtnRef.current?.focus({ preventScroll: true })
+                            );
+                          }}
+                          className={`flex min-h-[42px] w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-left text-xs transition-colors sm:text-sm ${
+                            selected
+                              ? 'bg-white font-semibold text-[#07080A]'
+                              : 'bg-white/5 text-white/85 hover:bg-white/12 hover:text-white'
+                          }`}
+                        >
+                          <span className="flex min-w-0 flex-1 items-center gap-2 truncate">
+                            {selected && <Check size={14} strokeWidth={2.8} className="shrink-0" />}
+                            <span className="truncate">{opt.label}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+              </div>
             </div>
           </div>
-        </div>
       )}
 
       {/* Weather Tag Editor Dialog displayed cleanly over the modal */}
@@ -1436,9 +1825,11 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
             requestAnimationFrame(() =>
               customUrlAddBtnRef.current?.focus({ preventScroll: true })
             );
+            setFocus('ap-url-add');
           }}
           onClose={() => {
             setShowUrlQrModal(false);
+            setFocus('ap-url-qr');
             requestAnimationFrame(() => {
               if (
                 document.activeElement === document.body ||
@@ -1462,6 +1853,7 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
                 `Added ${count} ${count === 1 ? 'photo' : 'photos'} from phone.`
               );
             }
+            setFocus('ap-local-phone-qr');
             requestAnimationFrame(() => {
               if (
                 document.activeElement === document.body ||
@@ -1475,7 +1867,10 @@ export const AlbumPickerModal: React.FC<AlbumPickerModalProps> = ({
       )}
     </div>
   );
-};
+  }
+);
+
+AlbumPickerModal.displayName = 'AlbumPickerModal';
 
 interface QrDetailModalProps {
   wallpaper: WallpaperItem;

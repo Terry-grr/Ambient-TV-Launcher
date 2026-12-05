@@ -90,11 +90,15 @@ import {
   SystemAppInfoModal,
 } from './components/AppActionAndInfoModals';
 import {
+  AlbumPickerHandle,
   AlbumPickerModal,
   QrDetailModal,
 } from './components/AlbumAndWeatherModals';
 import { WeatherDrawer, WeatherDrawerFocus } from './components/WeatherDrawer';
-import { FullSettingsModal } from './components/FullSettingsModal';
+import {
+  FullSettingsHandle,
+  FullSettingsModal,
+} from './components/FullSettingsModal';
 
 const STORAGE_KEYS = {
   apps: 'ambient_tv_apps_v1',
@@ -162,8 +166,7 @@ function getDialogFocusables(dialog: HTMLElement): HTMLElement[] {
     if (el.getAttribute('aria-hidden') === 'true') return false;
     const style = window.getComputedStyle(el);
     if (style.display === 'none' || style.visibility === 'hidden') return false;
-    const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
+    return true;
   });
 }
 
@@ -240,9 +243,16 @@ function getDialogFocusedElement(
   dialog: HTMLElement,
   focusables: HTMLElement[]
 ): HTMLElement | null {
+  const reactManaged = dialog.dataset.reactFocusManaged === 'true';
+  if (reactManaged) {
+    const tracked = dialog.querySelector<HTMLElement>('[data-tv-focus="true"]');
+    if (tracked && focusables.includes(tracked)) {
+      return tracked;
+    }
+  }
   const active = document.activeElement as HTMLElement | null;
   if (active && dialog.contains(active) && focusables.includes(active)) {
-    if (active.dataset.tvFocus !== 'true') {
+    if (!reactManaged && active.dataset.tvFocus !== 'true') {
       dialog
         .querySelectorAll<HTMLElement>('[data-tv-focus="true"]')
         .forEach((prev) => delete prev.dataset.tvFocus);
@@ -310,11 +320,8 @@ function moveDialogFocus(
 
   const validCandidates: Array<{
     el: HTMLElement;
-    candCy: number;
     primary: number;
     cross: number;
-    overlapsCross: boolean;
-    isCloseCand: boolean;
   }> = [];
 
   for (const cand of focusables) {
@@ -326,68 +333,35 @@ function moveDialogFocus(
     let valid = false;
     let primary = 0;
     let cross = 0;
-    let overlapsCross = false;
 
     if (dir === 'right') {
-      valid = candCx > cx + 4;
+      valid = candCx > cx;
       primary = candCx - cx;
       cross = Math.abs(candCy - cy);
-      overlapsCross =
-        Math.min(curRect.bottom, r.bottom) > Math.max(curRect.top, r.top) - 6;
     } else if (dir === 'left') {
-      valid = candCx < cx - 4;
+      valid = candCx < cx;
       primary = cx - candCx;
       cross = Math.abs(candCy - cy);
-      overlapsCross =
-        Math.min(curRect.bottom, r.bottom) > Math.max(curRect.top, r.top) - 6;
     } else if (dir === 'down') {
-      valid = candCy > cy + 4;
+      valid = candCy > cy;
       primary = candCy - cy;
       cross = Math.abs(candCx - cx);
-      overlapsCross =
-        Math.min(curRect.right, r.right) > Math.max(curRect.left, r.left) - 6;
     } else {
-      valid = candCy < cy - 4;
+      valid = candCy < cy;
       primary = cy - candCy;
       cross = Math.abs(candCx - cx);
-      overlapsCross =
-        Math.min(curRect.right, r.right) > Math.max(curRect.left, r.left) - 6;
     }
 
-    if (!valid) continue;
-    const isCloseCand =
-      cand.dataset.dialogClose === 'true' ||
-      Boolean(cand.getAttribute('aria-label')?.startsWith('Close'));
-    validCandidates.push({
-      el: cand,
-      candCy,
-      primary,
-      cross,
-      overlapsCross,
-      isCloseCand,
-    });
+    if (valid) {
+      validCandidates.push({ el: cand, primary, cross });
+    }
   }
 
   let bestEl: HTMLElement | null = null;
   let bestScore = Number.POSITIVE_INFINITY;
 
   for (const c of validCandidates) {
-    let score =
-      dir === 'up' || dir === 'down'
-        ? c.primary * 5.0 + (c.overlapsCross ? c.cross * 0.12 : c.cross * 0.35)
-        : c.overlapsCross
-        ? c.primary + c.cross * 0.35
-        : c.primary + c.cross * 2.6;
-
-    if (dir === 'up' && c.isCloseCand) {
-      const hasLowerNonClose = validCandidates.some(
-        (other) => !other.isCloseCand && other.candCy > c.candCy + 14
-      );
-      if (hasLowerNonClose) {
-        score += 5000;
-      }
-    }
-
+    const score = c.primary * 1.0 + c.cross * 2.2;
     if (score < bestScore) {
       bestScore = score;
       bestEl = c.el;
@@ -403,6 +377,28 @@ function moveDialogFocus(
     });
     return true;
   }
+
+  // Fallback sequential stepping so navigation never stalls
+  const curIdx = focusables.indexOf(active);
+  if (curIdx !== -1) {
+    let nextIdx = curIdx;
+    if (dir === 'down' || dir === 'right') {
+      nextIdx = (curIdx + 1) % focusables.length;
+    } else {
+      nextIdx = (curIdx - 1 + focusables.length) % focusables.length;
+    }
+    const nextEl = focusables[nextIdx];
+    if (nextEl && nextEl !== active) {
+      setDialogFocusedElement(dialog, nextEl);
+      nextEl.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+        behavior: instantScroll ? 'auto' : 'smooth',
+      });
+      return true;
+    }
+  }
+
   return false;
 }
 
@@ -414,6 +410,8 @@ export default function App() {
   const [drawerFocusIndex, setDrawerFocusIndex] = useState<number>(0);
   const [qsFocusIndex, setQsFocusIndex] = useState<number | null>(0);
   const quickSettingsRef = useRef<QuickSettingsHandle | null>(null);
+  const fullSettingsRef = useRef<FullSettingsHandle | null>(null);
+  const albumPickerRef = useRef<AlbumPickerHandle | null>(null);
   const [touchRemoteSuppressed, setTouchRemoteSuppressed] = useState<boolean>(false);
   const [weatherFocus, setWeatherFocus] = useState<WeatherDrawerFocus>({
     section: 'hourly',
@@ -1310,6 +1308,9 @@ export default function App() {
       const dialog = getActiveDialog();
       if (!dialog) return;
       armIdleInputs(dialog);
+      if (dialog.dataset.reactFocusManaged === 'true') {
+        return;
+      }
       const focusables = getDialogFocusables(dialog);
       if (focusables.length === 0) return;
       const existingFocused = getDialogFocusedElement(dialog, focusables);
@@ -1335,6 +1336,7 @@ export default function App() {
     const onFocusIn = (e: FocusEvent) => {
       const dialog = getActiveDialog();
       if (!dialog || !(e.target instanceof HTMLElement) || !dialog.contains(e.target)) return;
+      if (dialog.dataset.reactFocusManaged === 'true') return;
       const focusables = getDialogFocusables(dialog);
       if (!focusables.includes(e.target)) return;
       dialog
@@ -1387,6 +1389,12 @@ export default function App() {
   const handleDirection = useCallback(
     (dir: 'up' | 'down' | 'left' | 'right') => {
       if (modal) {
+        if (modal.type === 'full-settings' && fullSettingsRef.current?.moveFocus(dir)) {
+          return;
+        }
+        if (modal.type === 'album-picker' && albumPickerRef.current?.moveFocus(dir)) {
+          return;
+        }
         moveDialogFocus(dir, isNativeAndroid);
         return;
       }
@@ -1646,6 +1654,12 @@ export default function App() {
 
   const handleOkTap = useCallback(() => {
     if (modal) {
+      if (modal.type === 'full-settings' && fullSettingsRef.current?.activateFocused()) {
+        return;
+      }
+      if (modal.type === 'album-picker' && albumPickerRef.current?.activateFocused()) {
+        return;
+      }
       const dialog = getActiveDialog();
       const focusables = dialog ? getDialogFocusables(dialog) : [];
       const target =
@@ -1830,6 +1844,7 @@ export default function App() {
         !targetEl.readOnly &&
         targetEl.dataset.tvTextEditing === 'true';
       const dir = getRemoteDirection(e);
+      console.log('Key pressed:', e.key, 'dir:', dir, 'modal:', modalRef.current);
       if (dir) {
         try {
           window.AmbientHomeGuard?.notifyDpadHandled?.();
@@ -2394,7 +2409,7 @@ export default function App() {
         onToggleWeather={() =>
           setWeather((w) => ({ ...w, enabled: !w.enabled }))
         }
-        onOpenFullSettings={(tab = 'general') =>
+        onOpenFullSettings={(tab = 'display') =>
           setModal({ type: 'full-settings', tab })
         }
         onOpenSystemSettings={() => void handleOpenSystemSettings()}
@@ -2507,6 +2522,7 @@ export default function App() {
 
       {modal?.type === 'album-picker' && (
         <AlbumPickerModal
+          ref={albumPickerRef}
           curatedWallpapers={visibleCuratedWallpapers}
           localWallpapers={localWallpapers}
           customUrlWallpapers={customUrlWallpapers}
@@ -2521,6 +2537,7 @@ export default function App() {
           usedWeatherFallback={usedWeatherFallback}
           refreshingCatalog={refreshingCatalog}
           removedCuratedCount={settings.hiddenWallpaperIds.length}
+          isNativeAndroid={isNativeAndroid}
           onToggleSlideshowPool={(poolKey: SlideshowPoolKey) =>
             setSettings((s) => ({
               ...s,
@@ -2709,7 +2726,13 @@ export default function App() {
 
       {modal?.type === 'full-settings' && (
         <FullSettingsModal
-          initialTab={modal.tab}
+          ref={fullSettingsRef}
+          tab={modal.tab}
+          onTabChange={(nextTab) =>
+            setModal((prev) =>
+              prev?.type === 'full-settings' ? { ...prev, tab: nextTab } : prev
+            )
+          }
           settings={settings}
           weather={weather}
           apps={apps}

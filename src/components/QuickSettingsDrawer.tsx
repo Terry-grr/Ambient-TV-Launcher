@@ -58,7 +58,7 @@ interface QuickSettingsDrawerProps {
   onRequestBluetoothPermission?: () => void;
   onUpdateSettings: (patch: Partial<LauncherSettings>) => void;
   onToggleWeather: () => void;
-  onOpenFullSettings: (tab?: 'general' | 'weather' | 'albums' | 'apps' | 'github') => void;
+  onOpenFullSettings: (tab?: 'display' | 'weather' | 'albums' | 'apps' | 'github') => void;
   onOpenSystemSettings: () => void;
   onOpenAlbumPicker: () => void;
   onNextWallpaper: () => void;
@@ -324,7 +324,7 @@ export const QuickSettingsDrawer = forwardRef<
         label: 'Launcher Settings',
         sub: 'Clock, weather, albums & updates',
         icon: Settings,
-        action: () => onOpenFullSettings('general'),
+        action: () => onOpenFullSettings('display'),
       },
       {
         id: 'qs-inputs',

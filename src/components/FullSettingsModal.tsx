@@ -1,4 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   CheckCircle2,
   CloudSun,
@@ -43,8 +51,16 @@ import {
 } from '../utils/urlValidation';
 import { QrPasteModal } from './QrPasteModal';
 
+export type FullSettingsTab = 'display' | 'weather' | 'albums' | 'apps' | 'github';
+
+export interface FullSettingsHandle {
+  moveFocus: (dir: 'up' | 'down' | 'left' | 'right') => boolean;
+  activateFocused: () => boolean;
+}
+
 interface FullSettingsModalProps {
-  initialTab: 'general' | 'weather' | 'albums' | 'apps' | 'github';
+  tab: FullSettingsTab;
+  onTabChange: (tab: FullSettingsTab) => void;
   settings: LauncherSettings;
   weather: WeatherState;
   apps: AppItem[];
@@ -92,56 +108,79 @@ function compareSemver(a: string, b: string): number {
   return a3 - b3;
 }
 
-export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
-  initialTab,
-  settings,
-  weather,
-  apps,
-  activeWallpaper,
-  onUpdateSettings,
-  onToggleWeather,
-  onOpenWeatherModal,
-  onOpenAlbumPicker,
-  onOpenAppsEditMode,
-  onRestoreDefaultApps,
-  isNativeAndroid = false,
-  nativeAppsError = null,
-  nativeAppsLoading = false,
-  onRefreshNativeApps,
-  onClose,
-}) => {
-  const [tab, setTab] = useState(initialTab);
-  const installedVersion = import.meta.env.VITE_APP_VERSION || '0.0.1';
+export const FullSettingsModal = forwardRef<
+  FullSettingsHandle,
+  FullSettingsModalProps
+>(
+  (
+    {
+      tab,
+      onTabChange,
+      settings,
+      weather,
+      apps,
+      activeWallpaper,
+      onUpdateSettings,
+      onToggleWeather,
+      onOpenWeatherModal,
+      onOpenAlbumPicker,
+      onOpenAppsEditMode,
+      onRestoreDefaultApps,
+      isNativeAndroid = false,
+      nativeAppsError = null,
+      nativeAppsLoading = false,
+      onRefreshNativeApps,
+      onClose,
+    },
+    ref
+  ) => {
+    const installedVersion = import.meta.env.VITE_APP_VERSION || '0.0.1';
 
-  const [repoInput, setRepoInput] = useState(settings.publicReleaseRepo);
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [updateError, setUpdateError] = useState<string | null>(null);
-  const [latestRelease, setLatestRelease] = useState<GithubReleaseInfo | null>(null);
-  const [installStage, setInstallStage] = useState<
-    'idle' | 'downloading' | 'verifying' | 'permission-required' | 'installer-launched'
-  >('idle');
-  const [downloadProgress, setDownloadProgress] = useState<ApkUpdateProgressEvent | null>(null);
-  const [cachedUpdateReady, setCachedUpdateReady] = useState(false);
-  const [installPermGranted, setInstallPermGranted] = useState(true);
-  const [installError, setInstallError] = useState<string | null>(null);
-  const installActionBtnRef = useRef<HTMLButtonElement | null>(null);
-  const [capFeedInput, setCapFeedInput] = useState(settings.customCapFeedUrl || '');
-  const [capTesting, setCapTesting] = useState(false);
-  const [showCapQrModal, setShowCapQrModal] = useState(false);
-  const capSaveBtnRef = useRef<HTMLButtonElement | null>(null);
-  const capQrBtnRef = useRef<HTMLButtonElement | null>(null);
-  const [capFeedback, setCapFeedback] = useState<{
-    type: 'ok' | 'error';
-    message: string;
-  } | null>(null);
+    const [focusedId, setFocusedId] = useState<string>(() => `fs-tab-${tab}`);
+    const focusedIdRef = useRef<string>(focusedId);
+    focusedIdRef.current = focusedId;
+    const bodyRef = useRef<HTMLDivElement | null>(null);
+    const controlRefs = useRef<Record<string, HTMLElement | null>>({});
+    const setControlRef = useCallback(
+      (id: string) => (el: HTMLElement | null) => {
+        controlRefs.current[id] = el;
+      },
+      []
+    );
 
-  const tabs = [
-    { id: 'general', label: 'Display', icon: Sliders },
-    { id: 'weather', label: 'Weather', icon: CloudSun },
-    { id: 'albums', label: 'Albums', icon: ImageIcon },
-    { id: 'apps', label: 'Apps', icon: Tv },
-    { id: 'github', label: 'GitHub', icon: GitBranch },
-  ] as const;
+    const [repoInput, setRepoInput] = useState(settings.publicReleaseRepo);
+    const [checkingUpdate, setCheckingUpdate] = useState(false);
+    const [updateError, setUpdateError] = useState<string | null>(null);
+    const [latestRelease, setLatestRelease] = useState<GithubReleaseInfo | null>(null);
+    const [installStage, setInstallStage] = useState<
+      'idle' | 'downloading' | 'verifying' | 'permission-required' | 'installer-launched'
+    >('idle');
+    const [downloadProgress, setDownloadProgress] = useState<ApkUpdateProgressEvent | null>(null);
+    const [cachedUpdateReady, setCachedUpdateReady] = useState(false);
+    const [installPermGranted, setInstallPermGranted] = useState(true);
+    const [installError, setInstallError] = useState<string | null>(null);
+    const installActionBtnRef = useRef<HTMLButtonElement | null>(null);
+    const [capFeedInput, setCapFeedInput] = useState(settings.customCapFeedUrl || '');
+    const [capTesting, setCapTesting] = useState(false);
+    const [showCapQrModal, setShowCapQrModal] = useState(false);
+    const capSaveBtnRef = useRef<HTMLButtonElement | null>(null);
+    const capQrBtnRef = useRef<HTMLButtonElement | null>(null);
+    const [capFeedback, setCapFeedback] = useState<{
+      type: 'ok' | 'error';
+      message: string;
+    } | null>(null);
+
+    const tabs: ReadonlyArray<{
+      id: FullSettingsTab;
+      label: string;
+      icon: React.ComponentType<{ size?: number }>;
+    }> = [
+      { id: 'display', label: 'Display', icon: Sliders },
+      { id: 'weather', label: 'Weather', icon: CloudSun },
+      { id: 'albums', label: 'Albums', icon: ImageIcon },
+      { id: 'apps', label: 'Apps', icon: Tv },
+      { id: 'github', label: 'GitHub', icon: GitBranch },
+    ];
 
   useEffect(() => {
     if (!isNativeAndroid) return;
@@ -315,12 +354,228 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
     latestRelease !== null &&
     compareSemver(latestRelease.version, installedVersion) > 0;
 
+  const navigationRows = useMemo<string[][]>(() => {
+    const rows: string[][] = [
+      ['fs-close'],
+      ['fs-tab-display', 'fs-tab-weather', 'fs-tab-albums', 'fs-tab-apps', 'fs-tab-github'],
+    ];
+    if (tab === 'display') {
+      rows.push(['fs-display-show-clock']);
+      rows.push(['fs-display-clock-12h', 'fs-display-clock-24h']);
+      rows.push([
+        'fs-display-aura-subtle',
+        'fs-display-aura-balanced',
+        'fs-display-aura-vivid',
+      ]);
+      rows.push(['fs-display-scrim']);
+      rows.push(['fs-display-touch-remote']);
+    } else if (tab === 'weather') {
+      rows.push(['fs-weather-enabled']);
+      rows.push(['fs-weather-sync']);
+      rows.push(['fs-weather-configure']);
+      rows.push([
+        'fs-weather-cap-input',
+        'fs-weather-cap-qr',
+        ...(!capTesting ? ['fs-weather-cap-save'] : []),
+        ...(settings.customCapFeedUrl || capFeedInput.trim()
+          ? ['fs-weather-cap-clear']
+          : []),
+      ]);
+    } else if (tab === 'albums') {
+      rows.push(['fs-albums-manage']);
+      rows.push(['fs-albums-sync']);
+    } else if (tab === 'apps') {
+      const appsRow = ['fs-apps-drawer'];
+      if (isNativeAndroid) {
+        if (onRefreshNativeApps && !nativeAppsLoading) {
+          appsRow.push('fs-apps-action');
+        }
+      } else {
+        appsRow.push('fs-apps-action');
+      }
+      rows.push(appsRow);
+    } else if (tab === 'github') {
+      if (!checkingUpdate) {
+        rows.push(['fs-github-check']);
+      }
+      rows.push(['fs-github-repo-input', 'fs-github-repo-save']);
+      if (latestRelease) {
+        const releaseRow: string[] = [];
+        if (latestRelease.apkUrl) {
+          if (isNativeAndroid) {
+            if (installStage === 'downloading' || installStage === 'verifying') {
+              if (installStage !== 'verifying') {
+                releaseRow.push('fs-github-cancel');
+              }
+            } else if (installStage === 'permission-required') {
+              if (!installPermGranted) {
+                releaseRow.push('fs-github-allow');
+              }
+              releaseRow.push('fs-github-install');
+            } else {
+              releaseRow.push('fs-github-install');
+            }
+          } else {
+            releaseRow.push('fs-github-download');
+          }
+        }
+        releaseRow.push('fs-github-release-link');
+        rows.push(releaseRow);
+      }
+    }
+    return rows.filter((row) => row.length > 0);
+  }, [
+    tab,
+    capTesting,
+    settings.customCapFeedUrl,
+    capFeedInput,
+    isNativeAndroid,
+    onRefreshNativeApps,
+    nativeAppsLoading,
+    checkingUpdate,
+    latestRelease,
+    installStage,
+    installPermGranted,
+  ]);
+
+  const setFocus = useCallback((nextId: string) => {
+    focusedIdRef.current = nextId;
+    setFocusedId(nextId);
+  }, []);
+
+  useEffect(() => {
+    if (showCapQrModal) return;
+    const allIds = navigationRows.flat();
+    const targetId = allIds.includes(focusedId) ? focusedId : `fs-tab-${tab}`;
+    if (targetId !== focusedId) {
+      focusedIdRef.current = targetId;
+      setFocusedId(targetId);
+      return;
+    }
+    const raf = window.requestAnimationFrame(() => {
+      const el = controlRefs.current[targetId];
+      if (!el) return;
+      if (el instanceof HTMLInputElement && el.type !== 'range' && el.dataset.tvTextEditing !== 'true') {
+        el.readOnly = true;
+      }
+      if (document.activeElement !== el) {
+        el.focus({ preventScroll: true });
+      }
+      if (targetId === 'fs-close' || targetId.startsWith('fs-tab-')) {
+        bodyRef.current?.scrollTo({
+          top: 0,
+          behavior: isNativeAndroid ? 'auto' : 'smooth',
+        });
+      } else {
+        el.scrollIntoView({
+          block: 'nearest',
+          inline: 'nearest',
+          behavior: isNativeAndroid ? 'auto' : 'smooth',
+        });
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [focusedId, tab, showCapQrModal, navigationRows, isNativeAndroid]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      moveFocus: (dir) => {
+        if (showCapQrModal) return false;
+        const rows = navigationRows;
+        const curId = focusedIdRef.current;
+
+        if (curId === 'fs-display-scrim' && (dir === 'left' || dir === 'right')) {
+          const curPct = Math.round(settings.scrimOpacity * 100);
+          const nextPct =
+            dir === 'left' ? Math.max(30, curPct - 5) : Math.min(85, curPct + 5);
+          if (nextPct !== curPct) {
+            onUpdateSettings({ scrimOpacity: nextPct / 100 });
+          }
+          return true;
+        }
+
+        let r = -1;
+        let c = -1;
+        for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
+          const colIdx = rows[rowIdx].indexOf(curId);
+          if (colIdx !== -1) {
+            r = rowIdx;
+            c = colIdx;
+            break;
+          }
+        }
+        if (r === -1) {
+          const fallbackId = `fs-tab-${tab}`;
+          setFocus(fallbackId);
+          return true;
+        }
+
+        let nextId: string | null = null;
+        if (dir === 'left') {
+          if (c > 0) {
+            nextId = rows[r][c - 1];
+          }
+        } else if (dir === 'right') {
+          if (c < rows[r].length - 1) {
+            nextId = rows[r][c + 1];
+          }
+        } else if (dir === 'down') {
+          if (r === 0) {
+            nextId = `fs-tab-${tab}`;
+          } else if (r === 1) {
+            nextId = rows[2]?.[0] ?? null;
+          } else if (r < rows.length - 1) {
+            const nextRow = rows[r + 1];
+            nextId = nextRow[Math.min(c, nextRow.length - 1)] ?? null;
+          }
+        } else if (dir === 'up') {
+          if (r === 1) {
+            nextId = rows[0][0] ?? null;
+          } else if (r === 2) {
+            nextId = `fs-tab-${tab}`;
+          } else if (r > 2) {
+            const prevRow = rows[r - 1];
+            nextId = prevRow[Math.min(c, prevRow.length - 1)] ?? null;
+          }
+        }
+
+        if (nextId && nextId !== curId) {
+          setFocus(nextId);
+          if (nextId.startsWith('fs-tab-')) {
+            const nextTab = nextId.slice('fs-tab-'.length) as FullSettingsTab;
+            if (nextTab !== tab) {
+              onTabChange(nextTab);
+            }
+          }
+        }
+        return true;
+      },
+      activateFocused: () => {
+        if (showCapQrModal) return false;
+        const el = controlRefs.current[focusedIdRef.current];
+        if (!el) return false;
+        if (el instanceof HTMLInputElement) {
+          if (el.type === 'range') {
+            el.focus({ preventScroll: true });
+            return true;
+          }
+          return false;
+        }
+        el.click();
+        return true;
+      },
+    }),
+    [showCapQrModal, navigationRows, settings.scrimOpacity, onUpdateSettings, tab, onTabChange, setFocus]
+  );
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label="Full Launcher Settings"
+      data-react-focus-managed="true"
     >
       <div className="tv-surface flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-white/15 bg-[#0F121A]/95 shadow-2xl backdrop-blur-2xl">
         {/* Header */}
@@ -342,9 +597,15 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
             </div>
           </div>
           <button
+            ref={setControlRef('fs-close')}
             type="button"
             data-dialog-close="true"
-            onClick={onClose}
+            data-tv-focus={focusedId === 'fs-close' ? 'true' : undefined}
+            onFocus={() => setFocus('fs-close')}
+            onClick={() => {
+              setFocus('fs-close');
+              onClose();
+            }}
             aria-label="Close Launcher Settings"
             className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
           >
@@ -357,11 +618,23 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
           {tabs.map((t) => {
             const Icon = t.icon;
             const active = tab === t.id;
+            const controlId = `fs-tab-${t.id}`;
             return (
               <button
+                ref={setControlRef(controlId)}
                 key={t.id}
                 type="button"
-                onClick={() => setTab(t.id)}
+                data-tv-focus={focusedId === controlId ? 'true' : undefined}
+                onClick={() => {
+                  setFocus(controlId);
+                  onTabChange(t.id);
+                }}
+                onFocus={() => {
+                  setFocus(controlId);
+                  if (tab !== t.id) {
+                    onTabChange(t.id);
+                  }
+                }}
                 className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1 text-xs font-medium whitespace-nowrap transition-colors sm:text-sm ${
                   active
                     ? 'bg-white font-semibold text-[#07080A]'
@@ -376,8 +649,8 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
         </div>
 
         {/* Tab Body */}
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-6 sm:p-5 sm:pb-6">
-          {tab === 'general' && (
+        <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto p-4 pb-6 sm:p-5 sm:pb-6">
+          {tab === 'display' && (
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/[0.04] p-3">
                 <div className="min-w-0 flex-1">
@@ -387,10 +660,14 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                   </div>
                 </div>
                 <button
+                  ref={setControlRef('fs-display-show-clock')}
                   type="button"
-                  onClick={() =>
-                    onUpdateSettings({ showClock: !settings.showClock })
-                  }
+                  data-tv-focus={focusedId === 'fs-display-show-clock' ? 'true' : undefined}
+                  onFocus={() => setFocus('fs-display-show-clock')}
+                  onClick={() => {
+                    setFocus('fs-display-show-clock');
+                    onUpdateSettings({ showClock: !settings.showClock });
+                  }}
                   className={`min-h-[36px] shrink-0 scroll-my-3 rounded-xl px-3.5 text-xs font-semibold ${
                     settings.showClock
                       ? 'bg-white text-[#07080A]'
@@ -409,20 +686,29 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                   </div>
                 </div>
                 <div className="flex shrink-0 gap-1.5">
-                  {(['12h', '24h'] as const).map((fmt) => (
-                    <button
-                      key={fmt}
-                      type="button"
-                      onClick={() => onUpdateSettings({ clockFormat: fmt })}
-                      className={`min-h-[36px] scroll-my-3 rounded-xl px-3 text-xs font-semibold uppercase ${
-                        settings.clockFormat === fmt
-                          ? 'bg-white text-[#07080A]'
-                          : 'border border-white/15 bg-white/5 text-white/75'
-                      }`}
-                    >
-                      {fmt}
-                    </button>
-                  ))}
+                  {(['12h', '24h'] as const).map((fmt) => {
+                    const controlId = `fs-display-clock-${fmt}`;
+                    return (
+                      <button
+                        ref={setControlRef(controlId)}
+                        key={fmt}
+                        type="button"
+                        data-tv-focus={focusedId === controlId ? 'true' : undefined}
+                        onFocus={() => setFocus(controlId)}
+                        onClick={() => {
+                          setFocus(controlId);
+                          onUpdateSettings({ clockFormat: fmt });
+                        }}
+                        className={`min-h-[36px] scroll-my-3 rounded-xl px-3 text-xs font-semibold uppercase ${
+                          settings.clockFormat === fmt
+                            ? 'bg-white text-[#07080A]'
+                            : 'border border-white/15 bg-white/5 text-white/75'
+                        }`}
+                      >
+                        {fmt}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -435,22 +721,29 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                 </div>
                 <div className="mt-2.5 grid grid-cols-3 gap-2">
                   {(['subtle', 'balanced', 'vivid'] as FerrofluidIntensity[]).map(
-                    (level) => (
-                      <button
-                        key={level}
-                        type="button"
-                        onClick={() =>
-                          onUpdateSettings({ ferrofluidIntensity: level })
-                        }
-                        className={`min-h-[36px] scroll-my-3 rounded-xl text-xs font-medium capitalize ${
-                          settings.ferrofluidIntensity === level
-                            ? 'bg-white font-semibold text-[#07080A]'
-                            : 'border border-white/15 bg-white/5 text-white/75'
-                        }`}
-                      >
-                        {level}
-                      </button>
-                    )
+                    (level) => {
+                      const controlId = `fs-display-aura-${level}`;
+                      return (
+                        <button
+                          ref={setControlRef(controlId)}
+                          key={level}
+                          type="button"
+                          data-tv-focus={focusedId === controlId ? 'true' : undefined}
+                          onFocus={() => setFocus(controlId)}
+                          onClick={() => {
+                            setFocus(controlId);
+                            onUpdateSettings({ ferrofluidIntensity: level });
+                          }}
+                          className={`min-h-[36px] scroll-my-3 rounded-xl text-xs font-medium capitalize ${
+                            settings.ferrofluidIntensity === level
+                              ? 'bg-white font-semibold text-[#07080A]'
+                              : 'border border-white/15 bg-white/5 text-white/75'
+                          }`}
+                        >
+                          {level}
+                        </button>
+                      );
+                    }
                   )}
                 </div>
               </div>
@@ -465,9 +758,12 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                   </span>
                 </div>
                 <input
+                  ref={setControlRef('fs-display-scrim')}
                   type="range"
                   min={30}
                   max={85}
+                  data-tv-focus={focusedId === 'fs-display-scrim' ? 'true' : undefined}
+                  onFocus={() => setFocus('fs-display-scrim')}
                   value={Math.round(settings.scrimOpacity * 100)}
                   onChange={(e) =>
                     onUpdateSettings({
@@ -489,12 +785,16 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                   </div>
                 </div>
                 <button
+                  ref={setControlRef('fs-display-touch-remote')}
                   type="button"
-                  onClick={() =>
+                  data-tv-focus={focusedId === 'fs-display-touch-remote' ? 'true' : undefined}
+                  onFocus={() => setFocus('fs-display-touch-remote')}
+                  onClick={() => {
+                    setFocus('fs-display-touch-remote');
                     onUpdateSettings({
                       showTouchRemote: !settings.showTouchRemote,
-                    })
-                  }
+                    });
+                  }}
                   className={`min-h-[36px] shrink-0 scroll-my-3 rounded-xl px-3.5 text-xs font-semibold ${
                     settings.showTouchRemote
                       ? 'bg-white text-[#07080A]'
@@ -520,8 +820,14 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                   </div>
                 </div>
                 <button
+                  ref={setControlRef('fs-weather-enabled')}
                   type="button"
-                  onClick={onToggleWeather}
+                  data-tv-focus={focusedId === 'fs-weather-enabled' ? 'true' : undefined}
+                  onFocus={() => setFocus('fs-weather-enabled')}
+                  onClick={() => {
+                    setFocus('fs-weather-enabled');
+                    onToggleWeather();
+                  }}
                   className={`min-h-[36px] shrink-0 rounded-xl px-3.5 text-xs font-semibold ${
                     weather.enabled
                       ? 'bg-white text-[#07080A]'
@@ -542,12 +848,16 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                   </div>
                 </div>
                 <button
+                  ref={setControlRef('fs-weather-sync')}
                   type="button"
-                  onClick={() =>
+                  data-tv-focus={focusedId === 'fs-weather-sync' ? 'true' : undefined}
+                  onFocus={() => setFocus('fs-weather-sync')}
+                  onClick={() => {
+                    setFocus('fs-weather-sync');
                     onUpdateSettings({
                       syncBackgroundToWeather: !settings.syncBackgroundToWeather,
-                    })
-                  }
+                    });
+                  }}
                   className={`min-h-[36px] shrink-0 rounded-xl px-3.5 text-xs font-semibold ${
                     settings.syncBackgroundToWeather
                       ? 'bg-white text-[#07080A]'
@@ -566,8 +876,14 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                   Uses browser GPS automatically with manual city search fallback.
                 </p>
                 <button
+                  ref={setControlRef('fs-weather-configure')}
                   type="button"
-                  onClick={onOpenWeatherModal}
+                  data-tv-focus={focusedId === 'fs-weather-configure' ? 'true' : undefined}
+                  onFocus={() => setFocus('fs-weather-configure')}
+                  onClick={() => {
+                    setFocus('fs-weather-configure');
+                    onOpenWeatherModal();
+                  }}
                   className="mt-2.5 min-h-[38px] rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
                 >
                   Configure GPS / Manual City & View 4h Forecast
@@ -588,8 +904,11 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
 
                 <div className="mt-2.5 flex flex-wrap gap-2 sm:flex-nowrap">
                   <input
+                    ref={setControlRef('fs-weather-cap-input')}
                     type="url"
                     value={capFeedInput}
+                    data-tv-focus={focusedId === 'fs-weather-cap-input' ? 'true' : undefined}
+                    onFocus={() => setFocus('fs-weather-cap-input')}
                     onChange={(e) => {
                       setCapFeedInput(e.target.value);
                       setCapFeedback(null);
@@ -599,19 +918,33 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                     className="min-h-[40px] min-w-0 flex-1 rounded-xl border border-white/15 bg-black/50 px-3 text-xs text-white placeholder-white/40 focus:border-white focus:outline-none sm:text-sm"
                   />
                   <button
-                    ref={capQrBtnRef}
+                    ref={(el) => {
+                      capQrBtnRef.current = el;
+                      controlRefs.current['fs-weather-cap-qr'] = el;
+                    }}
                     type="button"
-                    onClick={() => setShowCapQrModal(true)}
+                    data-tv-focus={focusedId === 'fs-weather-cap-qr' ? 'true' : undefined}
+                    onFocus={() => setFocus('fs-weather-cap-qr')}
+                    onClick={() => {
+                      setFocus('fs-weather-cap-qr');
+                      setShowCapQrModal(true);
+                    }}
                     className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white hover:bg-white/15"
                   >
                     <QrCode size={14} />
                     <span>Phone QR</span>
                   </button>
                   <button
-                    ref={capSaveBtnRef}
+                    ref={(el) => {
+                      capSaveBtnRef.current = el;
+                      controlRefs.current['fs-weather-cap-save'] = el;
+                    }}
                     type="button"
                     disabled={capTesting}
+                    data-tv-focus={focusedId === 'fs-weather-cap-save' ? 'true' : undefined}
+                    onFocus={() => setFocus('fs-weather-cap-save')}
                     onClick={async () => {
+                      setFocus('fs-weather-cap-save');
                       const trimmed = capFeedInput.trim();
                       if (!trimmed) {
                         onUpdateSettings({ customCapFeedUrl: '' });
@@ -653,8 +986,12 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                   </button>
                   {(settings.customCapFeedUrl || capFeedInput.trim()) && (
                     <button
+                      ref={setControlRef('fs-weather-cap-clear')}
                       type="button"
+                      data-tv-focus={focusedId === 'fs-weather-cap-clear' ? 'true' : undefined}
+                      onFocus={() => setFocus('fs-weather-cap-clear')}
                       onClick={() => {
+                        setFocus('fs-weather-cap-save');
                         setCapFeedInput('');
                         onUpdateSettings({ customCapFeedUrl: '' });
                         setCapFeedback({
@@ -719,8 +1056,14 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                   </div>
                 </div>
                 <button
+                  ref={setControlRef('fs-albums-manage')}
                   type="button"
-                  onClick={onOpenAlbumPicker}
+                  data-tv-focus={focusedId === 'fs-albums-manage' ? 'true' : undefined}
+                  onFocus={() => setFocus('fs-albums-manage')}
+                  onClick={() => {
+                    setFocus('fs-albums-manage');
+                    onOpenAlbumPicker();
+                  }}
                   className="min-h-[38px] shrink-0 rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
                 >
                   Manage Albums
@@ -737,12 +1080,16 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                   </div>
                 </div>
                 <button
+                  ref={setControlRef('fs-albums-sync')}
                   type="button"
-                  onClick={() =>
+                  data-tv-focus={focusedId === 'fs-albums-sync' ? 'true' : undefined}
+                  onFocus={() => setFocus('fs-albums-sync')}
+                  onClick={() => {
+                    setFocus('fs-albums-sync');
                     onUpdateSettings({
                       syncBackgroundToWeather: !settings.syncBackgroundToWeather,
-                    })
-                  }
+                    });
+                  }}
                   className={`min-h-[36px] shrink-0 rounded-xl px-3.5 text-xs font-semibold ${
                     settings.syncBackgroundToWeather
                       ? 'bg-white text-[#07080A]'
@@ -778,8 +1125,14 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                 )}
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
+                    ref={setControlRef('fs-apps-drawer')}
                     type="button"
-                    onClick={onOpenAppsEditMode}
+                    data-tv-focus={focusedId === 'fs-apps-drawer' ? 'true' : undefined}
+                    onFocus={() => setFocus('fs-apps-drawer')}
+                    onClick={() => {
+                      setFocus('fs-apps-drawer');
+                      onOpenAppsEditMode();
+                    }}
                     className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
                   >
                     <span>Open Apps Drawer</span>
@@ -788,9 +1141,15 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                   {isNativeAndroid ? (
                     onRefreshNativeApps && (
                       <button
+                        ref={setControlRef('fs-apps-action')}
                         type="button"
                         disabled={nativeAppsLoading}
-                        onClick={onRefreshNativeApps}
+                        data-tv-focus={focusedId === 'fs-apps-action' ? 'true' : undefined}
+                        onFocus={() => setFocus('fs-apps-action')}
+                        onClick={() => {
+                          setFocus('fs-apps-action');
+                          onRefreshNativeApps();
+                        }}
                         className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 text-xs font-medium text-white hover:bg-white/18 disabled:opacity-60"
                       >
                         <RefreshCw
@@ -806,8 +1165,14 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                     )
                   ) : (
                     <button
+                      ref={setControlRef('fs-apps-action')}
                       type="button"
-                      onClick={onRestoreDefaultApps}
+                      data-tv-focus={focusedId === 'fs-apps-action' ? 'true' : undefined}
+                      onFocus={() => setFocus('fs-apps-action')}
+                      onClick={() => {
+                        setFocus('fs-apps-action');
+                        onRestoreDefaultApps();
+                      }}
                       className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 text-xs font-medium text-white hover:bg-white/18"
                     >
                       <RotateCcw size={14} />
@@ -837,9 +1202,15 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                   </div>
                 </div>
                 <button
+                  ref={setControlRef('fs-github-check')}
                   type="button"
                   disabled={checkingUpdate}
-                  onClick={() => void handleCheckUpdates()}
+                  data-tv-focus={focusedId === 'fs-github-check' ? 'true' : undefined}
+                  onFocus={() => setFocus('fs-github-check')}
+                  onClick={() => {
+                    setFocus('fs-github-check');
+                    void handleCheckUpdates();
+                  }}
                   className="inline-flex min-h-[38px] shrink-0 scroll-my-3 items-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90 disabled:opacity-60"
                 >
                   <RefreshCw
@@ -864,16 +1235,23 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                 </p>
                 <div className="mt-2 flex gap-2">
                   <input
+                    ref={setControlRef('fs-github-repo-input')}
                     id="github-release-repo"
                     type="text"
                     value={repoInput}
+                    data-tv-focus={focusedId === 'fs-github-repo-input' ? 'true' : undefined}
+                    onFocus={() => setFocus('fs-github-repo-input')}
                     onChange={(e) => setRepoInput(e.target.value)}
                     placeholder="username/ambient-tv-releases"
                     className="min-h-[38px] flex-1 scroll-my-4 rounded-xl border border-white/15 bg-black/40 px-3 text-xs text-white placeholder:text-white/40 focus:border-white/40 focus:outline-none sm:text-sm"
                   />
                   <button
+                    ref={setControlRef('fs-github-repo-save')}
                     type="button"
+                    data-tv-focus={focusedId === 'fs-github-repo-save' ? 'true' : undefined}
+                    onFocus={() => setFocus('fs-github-repo-save')}
                     onClick={() => {
+                      setFocus('fs-github-repo-save');
                       const slug = parseGithubRepoSlug(repoInput);
                       if (!slug) {
                         setUpdateError(
@@ -995,9 +1373,15 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                       (isNativeAndroid ? (
                         installStage === 'downloading' || installStage === 'verifying' ? (
                           <button
+                            ref={setControlRef('fs-github-cancel')}
                             type="button"
                             disabled={installStage === 'verifying'}
-                            onClick={() => void cancelNativeUpdateDownload()}
+                            data-tv-focus={focusedId === 'fs-github-cancel' ? 'true' : undefined}
+                            onFocus={() => setFocus('fs-github-cancel')}
+                            onClick={() => {
+                              setFocus('fs-github-cancel');
+                              void cancelNativeUpdateDownload();
+                            }}
                             className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 text-xs font-medium text-white hover:bg-white/18 disabled:opacity-50"
                           >
                             <X size={14} />
@@ -1009,8 +1393,14 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                           <>
                             {!installPermGranted && (
                               <button
+                                ref={setControlRef('fs-github-allow')}
                                 type="button"
-                                onClick={() => void openNativeInstallPermissionSettings()}
+                                data-tv-focus={focusedId === 'fs-github-allow' ? 'true' : undefined}
+                                onFocus={() => setFocus('fs-github-allow')}
+                                onClick={() => {
+                                  setFocus('fs-github-allow');
+                                  void openNativeInstallPermissionSettings();
+                                }}
                                 className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
                               >
                                 <ShieldCheck size={14} />
@@ -1018,9 +1408,17 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                               </button>
                             )}
                             <button
-                              ref={installActionBtnRef}
+                              ref={(el) => {
+                                installActionBtnRef.current = el;
+                                controlRefs.current['fs-github-install'] = el;
+                              }}
                               type="button"
-                              onClick={() => void handleDownloadAndInstall()}
+                              data-tv-focus={focusedId === 'fs-github-install' ? 'true' : undefined}
+                              onFocus={() => setFocus('fs-github-install')}
+                              onClick={() => {
+                                setFocus('fs-github-install');
+                                void handleDownloadAndInstall();
+                              }}
                               className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl px-4 text-xs font-semibold ${
                                 installPermGranted
                                   ? 'bg-white text-[#07080A] hover:bg-white/90'
@@ -1033,9 +1431,17 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                           </>
                         ) : (
                           <button
-                            ref={installActionBtnRef}
+                            ref={(el) => {
+                              installActionBtnRef.current = el;
+                              controlRefs.current['fs-github-install'] = el;
+                            }}
                             type="button"
-                            onClick={() => void handleDownloadAndInstall()}
+                            data-tv-focus={focusedId === 'fs-github-install' ? 'true' : undefined}
+                            onFocus={() => setFocus('fs-github-install')}
+                            onClick={() => {
+                              setFocus('fs-github-install');
+                              void handleDownloadAndInstall();
+                            }}
                             className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
                           >
                             <Download size={14} />
@@ -1048,9 +1454,13 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                         )
                       ) : (
                         <a
+                          ref={setControlRef('fs-github-download')}
                           href={latestRelease.apkUrl}
                           target="_blank"
                           rel="noopener noreferrer"
+                          data-tv-focus={focusedId === 'fs-github-download' ? 'true' : undefined}
+                          onFocus={() => setFocus('fs-github-download')}
+                          onClick={() => setFocus('fs-github-download')}
                           className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
                         >
                           <Download size={14} />
@@ -1060,9 +1470,13 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                         </a>
                       ))}
                     <a
+                      ref={setControlRef('fs-github-release-link')}
                       href={latestRelease.htmlUrl}
                       target="_blank"
                       rel="noopener noreferrer"
+                      data-tv-focus={focusedId === 'fs-github-release-link' ? 'true' : undefined}
+                      onFocus={() => setFocus('fs-github-release-link')}
+                      onClick={() => setFocus('fs-github-release-link')}
                       className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-white/15 bg-white/8 px-4 text-xs font-medium text-white hover:bg-white/15"
                     >
                       <span>View Release</span>
@@ -1100,6 +1514,7 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
               type: 'ok',
               message: 'Pasted from phone — review the URL and select Save Feed to verify and apply.',
             });
+            setFocus('fs-weather-cap-save');
             requestAnimationFrame(() =>
               capSaveBtnRef.current?.focus({ preventScroll: true })
             );
@@ -1111,6 +1526,7 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                 document.activeElement === document.body ||
                 !document.activeElement
               ) {
+                setFocus('fs-weather-cap-qr');
                 capQrBtnRef.current?.focus({ preventScroll: true });
               }
             });
@@ -1119,4 +1535,7 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
       )}
     </div>
   );
-};
+  }
+);
+
+FullSettingsModal.displayName = 'FullSettingsModal';
