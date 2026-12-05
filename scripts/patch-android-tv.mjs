@@ -223,6 +223,45 @@ if (fs.existsSync(appGradlePath)) {
   console.log('Configured kotlin-android & Java 21 compatibility in android/app/build.gradle.');
 }
 
+// Verify bundled assets & capacitor.config.json point strictly to local assets (no remote server.url)
+const capAssetsDir = path.resolve(process.cwd(), 'android/app/src/main/assets');
+const capConfigJsonPath = path.join(capAssetsDir, 'capacitor.config.json');
+if (fs.existsSync(capConfigJsonPath)) {
+  try {
+    const capConfig = JSON.parse(fs.readFileSync(capConfigJsonPath, 'utf8'));
+    capConfig.webDir = 'dist';
+    capConfig.loggingBehavior = 'production';
+    capConfig.server = {
+      ...(capConfig.server || {}),
+      androidScheme: 'https',
+      hostname: 'localhost',
+    };
+    if ('url' in capConfig.server) {
+      delete capConfig.server.url;
+    }
+    capConfig.android = {
+      ...(capConfig.android || {}),
+      allowMixedContent: false,
+      backgroundColor: '#050608',
+      loggingBehavior: 'production',
+      webContentsDebuggingEnabled: true,
+    };
+    fs.writeFileSync(capConfigJsonPath, JSON.stringify(capConfig, null, 2) + '\n', 'utf8');
+    console.log('Verified android/app/src/main/assets/capacitor.config.json points to local assets (no remote server.url).');
+  } catch (err) {
+    console.warn(`Warning: Failed to sanitize capacitor.config.json: ${err instanceof Error ? err.message : String(err)}`);
+  }
+} else {
+  console.warn(`Warning: capacitor.config.json not found at ${capConfigJsonPath}; run npx cap sync android before patching.`);
+}
+
+const bundledIndexHtmlPath = path.join(capAssetsDir, 'public/index.html');
+if (fs.existsSync(bundledIndexHtmlPath)) {
+  console.log('Verified bundled web assets exist at android/app/src/main/assets/public/index.html.');
+} else {
+  console.warn(`Warning: Bundled web assets missing at ${bundledIndexHtmlPath}; run npm run build && npx cap sync android.`);
+}
+
 // Generate native Capacitor plugins (TvSystemSettingsPlugin.java + TvAppsPlugin.kt)
 const javaPkgDir = path.resolve(
   process.cwd(),
@@ -2957,12 +2996,14 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
@@ -2971,34 +3012,71 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.activity.OnBackPressedCallback;
-import androidx.lifecycle.Lifecycle;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebChromeClient;
 import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
+    private static final String LOG_TAG = "AmbientTV";
+    private static final String WEBVIEW_CONSOLE_TAG = "AmbientTVWebView";
     private static final int LAUNCHER_BG_COLOR = 0xFF050608;
     private static final long OK_LONG_PRESS_MS = 420L;
-    private static final long NATIVE_BOOT_WATCHDOG_MS = 3300L;
+    private static final long NATIVE_BOOT_WATCHDOG_MS = 3000L;
 
     private final Handler okHandler = new Handler(Looper.getMainLooper());
     private final Handler bootHandler = new Handler(Looper.getMainLooper());
     private boolean okLongPressTriggered = false;
-    private boolean deferringCapacitorInit = true;
-    private boolean deferredBootStarted = false;
+    private boolean interceptingBridgeContentView = false;
     private volatile boolean reactReady = false;
     private volatile boolean jsFallbackActive = false;
     private boolean bridgeInitFailed = false;
+    private volatile String lastWebViewError = null;
 
     private FrameLayout rootHost = null;
     private FrameLayout webViewHost = null;
     private View splashOverlay = null;
     private View nativeFallbackView = null;
+    private TextView fallbackTitleView = null;
+    private TextView fallbackSubtitleView = null;
     private Button primaryFallbackBtn = null;
 
     private final Runnable bootWatchdogRunnable = () -> {
-        if (!reactReady && !jsFallbackActive && !isFinishing() && !isDestroyed()) {
-            showNativeHomeFallback("Ambient TV Launcher stayed in Safe Home mode because WebView did not finish loading within 3 seconds.");
+        if (reactReady || jsFallbackActive || isFinishing() || isDestroyed()) {
+            return;
         }
+        if (!bridgeInitFailed && getBridge() != null && getBridge().getWebView() != null) {
+            final WebView wv = getBridge().getWebView();
+            try {
+                wv.evaluateJavascript(
+                    "(function(){ return String(Boolean(window.__AMBIENT_TV_MOUNTED__)) + '|' + String(Boolean(window.__AMBIENT_TV_FALLBACK_SHOWN__)); })()",
+                    value -> {
+                        if (isFinishing() || isDestroyed() || reactReady) {
+                            return;
+                        }
+                        if (value != null && value.contains("true|")) {
+                            Log.i(LOG_TAG, "Watchdog confirmed __AMBIENT_TV_MOUNTED__ via evaluateJavascript.");
+                            reactReady = true;
+                            hideNativeHomeFallback();
+                            revealWebViewAndDismissSplash(true);
+                            return;
+                        }
+                        if (value != null && value.contains("|true")) {
+                            Log.w(LOG_TAG, "Watchdog detected JS fallback overlay is active.");
+                            jsFallbackActive = true;
+                            revealWebViewAndDismissSplash(false);
+                            return;
+                        }
+                        showBootTimeoutSafeHome();
+                    }
+                );
+                return;
+            } catch (Throwable ex) {
+                Log.e(LOG_TAG, "Watchdog JS readiness probe failed", ex);
+                lastWebViewError = ex.getClass().getSimpleName() + ": " + ex.getMessage();
+            }
+        }
+        showBootTimeoutSafeHome();
     };
 
     private final Runnable okLongPressRunnable = () -> {
@@ -3013,20 +3091,48 @@ public class MainActivity extends BridgeActivity {
         }
     };
 
+    private class AmbientWebChromeClient extends BridgeWebChromeClient {
+        AmbientWebChromeClient(Bridge bridge) {
+            super(bridge);
+        }
+
+        @Override
+        public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
+            if (consoleMessage != null) {
+                String msgText = consoleMessage.message() != null ? consoleMessage.message() : "";
+                String source = consoleMessage.sourceId() != null ? consoleMessage.sourceId() : "webview";
+                int line = consoleMessage.lineNumber();
+                String formatted = source + ":" + line + " - " + msgText;
+                ConsoleMessage.MessageLevel level = consoleMessage.messageLevel();
+                if (level == ConsoleMessage.MessageLevel.ERROR) {
+                    Log.e(WEBVIEW_CONSOLE_TAG, formatted);
+                    lastWebViewError = msgText.isEmpty() ? formatted : msgText;
+                } else if (level == ConsoleMessage.MessageLevel.WARNING) {
+                    Log.w(WEBVIEW_CONSOLE_TAG, formatted);
+                } else if (level == ConsoleMessage.MessageLevel.TIP) {
+                    Log.d(WEBVIEW_CONSOLE_TAG, formatted);
+                } else {
+                    Log.i(WEBVIEW_CONSOLE_TAG, formatted);
+                }
+            }
+            return super.onConsoleMessage(consoleMessage);
+        }
+    }
+
     private class AmbientHomeGuard {
         @JavascriptInterface
         public void notifyReactMounted() {
-            reactReady = true;
-            jsFallbackActive = false;
-            runOnUiThread(() -> {
-                bootHandler.removeCallbacks(bootWatchdogRunnable);
-                hideNativeHomeFallback();
-                revealWebViewAndDismissSplash(true);
-            });
+            onWebViewReadySignal("notifyReactMounted");
+        }
+
+        @JavascriptInterface
+        public void notifyReady() {
+            onWebViewReadySignal("notifyReady");
         }
 
         @JavascriptInterface
         public void notifyJsFallbackActive() {
+            Log.w(LOG_TAG, "JS fallback active signal received from WebView.");
             jsFallbackActive = true;
             runOnUiThread(() -> {
                 bootHandler.removeCallbacks(bootWatchdogRunnable);
@@ -3048,6 +3154,27 @@ public class MainActivity extends BridgeActivity {
         public void reloadLauncher() {
             runOnUiThread(() -> retryLauncherLoad());
         }
+    }
+
+    private void onWebViewReadySignal(String source) {
+        Log.i(LOG_TAG, "WebView ready signal received (" + source + ")");
+        reactReady = true;
+        jsFallbackActive = false;
+        runOnUiThread(() -> {
+            bootHandler.removeCallbacks(bootWatchdogRunnable);
+            hideNativeHomeFallback();
+            revealWebViewAndDismissSplash(true);
+        });
+    }
+
+    private void showBootTimeoutSafeHome() {
+        String appUrl = getBridge() != null ? getBridge().getAppUrl() : "https://localhost";
+        String detail = "WebView did not fire a ready event within 3 seconds.\\nSource: " + appUrl;
+        if (lastWebViewError != null && !lastWebViewError.trim().isEmpty()) {
+            detail += "\\nDetails: " + lastWebViewError.trim();
+        }
+        Log.e(LOG_TAG, "3s boot watchdog triggered Safe Home: " + detail.replace("\\n", " | "));
+        showNativeHomeFallback("WebView failed to load", detail);
     }
 
     private boolean isOkKeyCode(int keyCode) {
@@ -3162,7 +3289,7 @@ public class MainActivity extends BridgeActivity {
         return btn;
     }
 
-    private void showNativeHomeFallback(String reason) {
+    private void showNativeHomeFallback(String headline, String reason) {
         if (isFinishing() || isDestroyed()) return;
         applySolidWindowBackground();
         dismissNativeSplash();
@@ -3171,6 +3298,12 @@ public class MainActivity extends BridgeActivity {
         if (host == null) return;
 
         if (nativeFallbackView != null) {
+            if (fallbackTitleView != null && headline != null) {
+                fallbackTitleView.setText(headline);
+            }
+            if (fallbackSubtitleView != null && reason != null) {
+                fallbackSubtitleView.setText(reason);
+            }
             if (primaryFallbackBtn != null) {
                 primaryFallbackBtn.requestFocus();
             }
@@ -3197,21 +3330,33 @@ public class MainActivity extends BridgeActivity {
         card.setBackground(cardBg);
         card.setPadding(dp(36), dp(32), dp(36), dp(32));
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
-            dp(540),
+            dp(580),
             ViewGroup.LayoutParams.WRAP_CONTENT
         );
         root.addView(card, cardParams);
 
+        TextView badge = new TextView(this);
+        badge.setText("Ambient TV Launcher · Safe Home");
+        badge.setTextColor(0xFFFCA5A5);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        badge.setGravity(Gravity.CENTER);
+        card.addView(badge);
+
         TextView title = new TextView(this);
-        title.setText("Ambient TV Launcher (Safe Home)");
+        title.setText(headline != null ? headline : "WebView failed to load");
         title.setTextColor(Color.WHITE);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         title.setGravity(Gravity.CENTER);
-        card.addView(title);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        titleParams.topMargin = dp(8);
+        card.addView(title, titleParams);
 
         TextView subtitle = new TextView(this);
         subtitle.setText(reason);
-        subtitle.setTextColor(0xB8F8FAFC);
+        subtitle.setTextColor(0xCCF8FAFC);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         subtitle.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(
@@ -3241,6 +3386,8 @@ public class MainActivity extends BridgeActivity {
 
         host.addView(root);
         nativeFallbackView = root;
+        fallbackTitleView = title;
+        fallbackSubtitleView = subtitle;
         primaryFallbackBtn = retryBtn;
         retryBtn.requestFocus();
     }
@@ -3256,26 +3403,35 @@ public class MainActivity extends BridgeActivity {
             // Ignore detachment errors
         }
         nativeFallbackView = null;
+        fallbackTitleView = null;
+        fallbackSubtitleView = null;
         primaryFallbackBtn = null;
     }
 
     private void retryLauncherLoad() {
+        Log.i(LOG_TAG, "Retrying launcher WebView load...");
         reactReady = false;
         jsFallbackActive = false;
+        lastWebViewError = null;
         hideNativeHomeFallback();
         if (!bridgeInitFailed && getBridge() != null && getBridge().getWebView() != null) {
             try {
+                if (webViewHost != null) {
+                    webViewHost.setAlpha(0f);
+                }
                 scheduleBootWatchdog();
-                getBridge().getWebView().reload();
+                getBridge().reload();
                 return;
-            } catch (Throwable ignored) {
-                // Fall through to activity recreate
+            } catch (Throwable ex) {
+                Log.e(LOG_TAG, "WebView reload failed", ex);
+                lastWebViewError = ex.getClass().getSimpleName() + ": " + ex.getMessage();
             }
         }
         try {
             recreate();
-        } catch (Throwable ignored) {
-            showNativeHomeFallback("Unable to reload WebView right now. Try Android TV Settings or switch Home apps.");
+        } catch (Throwable ex) {
+            Log.e(LOG_TAG, "Activity recreate failed", ex);
+            showNativeHomeFallback("WebView failed to load", "Unable to reload WebView right now. Try Android TV Settings or switch Home apps.");
         }
     }
 
@@ -3320,98 +3476,7 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    @Override
-    public void setContentView(int layoutResID) {
-        if (deferringCapacitorInit && layoutResID == com.getcapacitor.android.R.layout.capacitor_bridge_layout_main) {
-            // Skip inflating WebView during synchronous onCreate so the native splash draws first frame immediately
-            return;
-        }
-        super.setContentView(layoutResID);
-    }
-
-    @Override
-    protected void load() {
-        if (deferringCapacitorInit) {
-            // Deferred until after the native splash first frame commits
-            return;
-        }
-        super.load();
-    }
-
-    private void startDeferredWebViewBoot() {
-        if (deferredBootStarted || isFinishing() || isDestroyed()) {
-            return;
-        }
-        deferredBootStarted = true;
-
-        try {
-            LayoutInflater.from(this).inflate(
-                com.getcapacitor.android.R.layout.capacitor_bridge_layout_main,
-                webViewHost,
-                true
-            );
-            deferringCapacitorInit = false;
-            super.load();
-
-            if (getBridge() == null) {
-                bridgeInitFailed = true;
-                showNativeHomeFallback("WebView bridge is still initializing on this TV. You can retry or open TV Settings.");
-                return;
-            }
-
-            getBridge().addWebViewListener(new WebViewListener() {
-                @Override
-                public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-                    runOnUiThread(() -> showNativeHomeFallback("The WebView renderer closed unexpectedly. Safe Home kept your launcher running."));
-                    return true;
-                }
-            });
-
-            WebView wv = getBridge().getWebView();
-            if (wv == null) {
-                bridgeInitFailed = true;
-                showNativeHomeFallback("WebView could not be attached to the Home screen.");
-                return;
-            }
-
-            wv.setBackgroundColor(LAUNCHER_BG_COLOR);
-            wv.addJavascriptInterface(new AmbientHomeGuard(), "AmbientHomeGuard");
-
-            // Sync lifecycle events that occurred while native splash rendered the first frame
-            if (getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED)) {
-                getBridge().onStart();
-            }
-            if (getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)) {
-                getBridge().getApp().fireStatusChange(true);
-                getBridge().onResume();
-            }
-
-            scheduleBootWatchdog();
-        } catch (Throwable ex) {
-            bridgeInitFailed = true;
-            showNativeHomeFallback("WebView setup encountered an error while starting the Home screen.");
-        }
-    }
-
-    @Override
-    public void onCreate(Bundle savedInstanceState) {
-        try {
-            if (getWindow() != null) {
-                getWindow().setBackgroundDrawable(new ColorDrawable(LAUNCHER_BG_COLOR));
-            }
-        } catch (Throwable ignored) {
-            // Best-effort pre-create background
-        }
-
-        registerPlugin(TvSystemSettingsPlugin.class);
-        registerPlugin(TvAppsPlugin.class);
-
-        try {
-            super.onCreate(savedInstanceState);
-        } catch (Throwable ex) {
-            bridgeInitFailed = true;
-        }
-
+    private void buildSplashAndWebViewHost() {
         rootHost = new FrameLayout(this);
         rootHost.setBackgroundColor(LAUNCHER_BG_COLOR);
         rootHost.setLayoutParams(new ViewGroup.LayoutParams(
@@ -3427,6 +3492,29 @@ public class MainActivity extends BridgeActivity {
             ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
+        try {
+            LayoutInflater.from(this).inflate(
+                com.getcapacitor.android.R.layout.capacitor_bridge_layout_main,
+                webViewHost,
+                true
+            );
+            WebView wv = webViewHost.findViewById(com.getcapacitor.android.R.id.webview);
+            if (wv != null) {
+                wv.setBackgroundColor(LAUNCHER_BG_COLOR);
+                // Attach JS bridge interface BEFORE Bridge.loadWebView() calls webView.loadUrl()
+                wv.addJavascriptInterface(new AmbientHomeGuard(), "AmbientHomeGuard");
+                Log.i(LOG_TAG, "Attached AmbientHomeGuard interface before Bridge load.");
+            } else {
+                bridgeInitFailed = true;
+                lastWebViewError = "Capacitor WebView element (R.id.webview) missing after layout inflate.";
+                Log.e(LOG_TAG, lastWebViewError);
+            }
+        } catch (Throwable ex) {
+            bridgeInitFailed = true;
+            lastWebViewError = ex.getClass().getSimpleName() + ": " + ex.getMessage();
+            Log.e(LOG_TAG, "Failed to inflate capacitor_bridge_layout_main", ex);
+        }
+
         splashOverlay = LayoutInflater.from(this).inflate(
             R.layout.native_tv_splash,
             rootHost,
@@ -3439,6 +3527,37 @@ public class MainActivity extends BridgeActivity {
 
         super.setContentView(rootHost);
         applySolidWindowBackground();
+    }
+
+    @Override
+    public void setContentView(int layoutResID) {
+        if (interceptingBridgeContentView && layoutResID == com.getcapacitor.android.R.layout.capacitor_bridge_layout_main) {
+            buildSplashAndWebViewHost();
+            return;
+        }
+        super.setContentView(layoutResID);
+    }
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        applySolidWindowBackground();
+        registerPlugin(TvSystemSettingsPlugin.class);
+        registerPlugin(TvAppsPlugin.class);
+
+        interceptingBridgeContentView = true;
+        try {
+            super.onCreate(savedInstanceState);
+        } catch (Throwable ex) {
+            bridgeInitFailed = true;
+            lastWebViewError = ex.getClass().getSimpleName() + ": " + ex.getMessage();
+            Log.e(LOG_TAG, "BridgeActivity.onCreate failed", ex);
+        } finally {
+            interceptingBridgeContentView = false;
+        }
+
+        if (rootHost == null) {
+            buildSplashAndWebViewHost();
+        }
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -3457,13 +3576,76 @@ public class MainActivity extends BridgeActivity {
             }
         });
 
-        if (bridgeInitFailed) {
-            showNativeHomeFallback("Launcher startup encountered an error. You can retry or open Android TV Settings.");
+        if (bridgeInitFailed || getBridge() == null || getBridge().getWebView() == null) {
+            String detail = lastWebViewError != null
+                ? lastWebViewError
+                : "WebView bridge did not initialize cleanly on this TV.";
+            Log.e(LOG_TAG, "Entering Safe Home directly from onCreate: " + detail);
+            showNativeHomeFallback("WebView failed to load", detail);
             return;
         }
 
-        // Wait for the native splash frame to commit before initializing WebView in the background
-        rootHost.postOnAnimation(() -> bootHandler.postDelayed(this::startDeferredWebViewBoot, 60L));
+        final WebView wv = getBridge().getWebView();
+        Log.i(LOG_TAG, "Bridge ready in onCreate. appUrl=" + getBridge().getAppUrl());
+
+        // Subclass BridgeWebChromeClient while still in CREATED state to forward console logs to Logcat
+        wv.setWebChromeClient(new AmbientWebChromeClient(getBridge()));
+
+        getBridge().addWebViewListener(new WebViewListener() {
+            @Override
+            public void onPageStarted(WebView view) {
+                Log.i(LOG_TAG, "WebView onPageStarted: " + view.getUrl());
+            }
+
+            @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                Log.i(LOG_TAG, "WebView onPageCommitVisible: " + url);
+            }
+
+            @Override
+            public void onPageLoaded(WebView view) {
+                Log.i(LOG_TAG, "WebView onPageLoaded: " + view.getUrl());
+                if (!reactReady && !jsFallbackActive && view != null) {
+                    view.evaluateJavascript(
+                        "Boolean(window.__AMBIENT_TV_MOUNTED__)",
+                        value -> {
+                            if ("true".equals(value) && !reactReady) {
+                                onWebViewReadySignal("onPageLoaded-probe");
+                            }
+                        }
+                    );
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view) {
+                Log.e(LOG_TAG, "WebView onReceivedError: " + (view != null ? view.getUrl() : "null"));
+                if (lastWebViewError == null) {
+                    lastWebViewError = "WebView reported a resource loading error.";
+                }
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView view) {
+                Log.e(LOG_TAG, "WebView onReceivedHttpError: " + (view != null ? view.getUrl() : "null"));
+                if (lastWebViewError == null) {
+                    lastWebViewError = "WebView reported an HTTP loading error.";
+                }
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                Log.e(LOG_TAG, "WebView render process gone.");
+                lastWebViewError = "WebView renderer process closed unexpectedly.";
+                runOnUiThread(() -> showNativeHomeFallback(
+                    "WebView failed to load",
+                    "The WebView renderer closed unexpectedly. Safe Home kept your launcher running."
+                ));
+                return true;
+            }
+        });
+
+        scheduleBootWatchdog();
     }
 
     @Override
@@ -3526,7 +3708,7 @@ public class MainActivity extends BridgeActivity {
 }
 `;
   fs.writeFileSync(mainActivityPath, mainActivityJava, 'utf8');
-  console.log('Generated MainActivity.java with native instant splash & deferred WebView initialization.');
+  console.log('Generated MainActivity.java with native splash, Logcat WebView console forwarding & 3s Safe Home fail-safe.');
 }
 
 // Generate Android adaptive launcher icon & 16:9 TV banner VectorDrawables from user SVG logo

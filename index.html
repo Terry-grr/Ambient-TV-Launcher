@@ -100,6 +100,10 @@
           return window.AmbientHomeGuard || null;
         };
 
+        try {
+          console.log('[AmbientTV] Boot script started at ' + window.location.href + ' (nativeGuard=' + Boolean(nativeGuard()) + ')');
+        } catch (_) {}
+
         if (nativeGuard()) {
           document.documentElement.classList.add('tv-launching');
           if (settingsBtn) settingsBtn.hidden = false;
@@ -110,6 +114,9 @@
           if (window.__AMBIENT_TV_MOUNTED__ || !fallbackEl) return;
           window.__AMBIENT_TV_FALLBACK_SHOWN__ = true;
           document.documentElement.classList.remove('tv-launching');
+          try {
+            console.error('[AmbientTV] JS boot fallback shown: ' + (reason || 'unknown reason'));
+          } catch (_) {}
           if (msgEl && reason) {
             msgEl.textContent = reason;
           }
@@ -126,7 +133,7 @@
 
         var bootTimer = window.setTimeout(function () {
           if (!window.__AMBIENT_TV_MOUNTED__) {
-            showFallback('The launcher took longer than 3 seconds to start. Your Home screen stayed open safely.');
+            showFallback('WebView failed to load within 3 seconds. Your Home screen stayed open safely.');
           }
         }, 3000);
 
@@ -135,13 +142,19 @@
           window.clearTimeout(bootTimer);
           if (fallbackEl) fallbackEl.hidden = true;
           try {
+            console.log('[AmbientTV] React mounted; notifying native ready handler');
             var guard = nativeGuard();
             if (guard && typeof guard.notifyReactMounted === 'function') {
               guard.notifyReactMounted();
+            } else if (guard && typeof guard.notifyReady === 'function') {
+              guard.notifyReady();
             } else {
               document.documentElement.classList.remove('tv-launching');
             }
-          } catch (_) {
+          } catch (err) {
+            try {
+              console.error('[AmbientTV] Failed to notify native ready handler:', err);
+            } catch (_) {}
             document.documentElement.classList.remove('tv-launching');
           }
         };
@@ -158,15 +171,22 @@
           } catch (_) {}
         };
 
-        window.addEventListener('error', function () {
+        window.addEventListener('error', function (evt) {
+          try {
+            console.error('[AmbientTV] Window error:', evt && evt.message ? evt.message : evt);
+          } catch (_) {}
           if (!window.__AMBIENT_TV_MOUNTED__) {
-            showFallback('A startup script error occurred. Your Home screen stayed open safely.');
+            showFallback('WebView failed to load: ' + ((evt && evt.message) || 'A startup script error occurred.'));
           }
         });
 
-        window.addEventListener('unhandledrejection', function () {
+        window.addEventListener('unhandledrejection', function (evt) {
+          try {
+            var reasonText = evt && evt.reason ? (evt.reason.message || String(evt.reason)) : 'Unhandled promise rejection';
+            console.error('[AmbientTV] Unhandled rejection:', reasonText);
+          } catch (_) {}
           if (!window.__AMBIENT_TV_MOUNTED__) {
-            showFallback('A startup initialization error occurred. Your Home screen stayed open safely.');
+            showFallback('WebView failed to load: A startup initialization error occurred.');
           }
         });
 
