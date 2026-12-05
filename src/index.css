@@ -13,13 +13,23 @@
     width: 100%;
     margin: 0;
     padding: 0;
-    background-color: #07080a;
+    background-color: #050608;
     color: #f8fafc;
     font-family: var(--font-sans);
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
     user-select: none;
     -webkit-user-select: none;
+  }
+
+  #boot-fallback[hidden] {
+    display: none;
+  }
+
+  #boot-fallback button:focus {
+    outline: 2px solid rgba(255, 255, 255, 0.95);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.16);
   }
 
   input,

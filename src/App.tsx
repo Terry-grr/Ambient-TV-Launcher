@@ -399,6 +399,10 @@ export default function App() {
   );
 
   useEffect(() => {
+    window.__notifyAmbientTvReady__?.();
+  }, []);
+
+  useEffect(() => {
     if (!isNativeAndroid) return;
     document.documentElement.classList.add('tv-perf');
     return () => {

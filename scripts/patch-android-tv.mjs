@@ -95,6 +95,18 @@ if (manifest.includes('android:allowBackup="true"')) {
   );
 }
 
+if (!manifest.includes('android:hardwareAccelerated=')) {
+  manifest = manifest.replace(
+    '<application',
+    '<application\n        android:hardwareAccelerated="true"'
+  );
+} else {
+  manifest = manifest.replace(
+    /android:hardwareAccelerated="[^"]*"/,
+    'android:hardwareAccelerated="true"'
+  );
+}
+
 if (manifest.includes('android:banner=')) {
   manifest = manifest.replace(/android:banner="[^"]*"/, 'android:banner="@drawable/tv_banner"');
 } else {
@@ -137,6 +149,14 @@ if (mainActivityPattern.test(manifest)) {
       let updatedOpenTag = ensureActivityAttr(openTag, 'android:exported', 'true');
       updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:launchMode', 'singleTask');
       updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:stateNotNeeded', 'true');
+      updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:clearTaskOnLaunch', 'true');
+      updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:resumeWhilePausing', 'true');
+      updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:excludeFromRecents', 'true');
+      updatedOpenTag = ensureActivityAttr(
+        updatedOpenTag,
+        'android:configChanges',
+        'orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density'
+      );
 
       const cleanedBody = activityBody
         .replace(/<!--\s*Filter [12]:[^>]*-->\s*/g, '')
@@ -2717,17 +2737,52 @@ class TvAppsPlugin : Plugin() {
   const mainActivityPath = path.join(javaPkgDir, 'MainActivity.java');
   const mainActivityJava = `package com.ambient.tvlauncher;
 
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebView;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
+    private static final int LAUNCHER_BG_COLOR = 0xFF050608;
     private static final long OK_LONG_PRESS_MS = 420L;
+    private static final long NATIVE_BOOT_WATCHDOG_MS = 3300L;
+
     private final Handler okHandler = new Handler(Looper.getMainLooper());
+    private final Handler bootHandler = new Handler(Looper.getMainLooper());
     private boolean okLongPressTriggered = false;
+    private volatile boolean reactReady = false;
+    private volatile boolean jsFallbackActive = false;
+    private boolean bridgeInitFailed = false;
+    private View nativeFallbackView = null;
+    private Button primaryFallbackBtn = null;
+
+    private final Runnable bootWatchdogRunnable = () -> {
+        if (!reactReady && !jsFallbackActive && !isFinishing() && !isDestroyed()) {
+            showNativeHomeFallback("Ambient TV Launcher is running in safe Home mode because the WebView did not finish starting within 3 seconds.");
+        }
+    };
+
     private final Runnable okLongPressRunnable = () -> {
         okLongPressTriggered = true;
         if (getBridge() != null && getBridge().getWebView() != null) {
@@ -2740,21 +2795,296 @@ public class MainActivity extends BridgeActivity {
         }
     };
 
+    private class AmbientHomeGuard {
+        @JavascriptInterface
+        public void notifyReactMounted() {
+            reactReady = true;
+            jsFallbackActive = false;
+            runOnUiThread(() -> {
+                bootHandler.removeCallbacks(bootWatchdogRunnable);
+                hideNativeHomeFallback();
+            });
+        }
+
+        @JavascriptInterface
+        public void notifyJsFallbackActive() {
+            jsFallbackActive = true;
+            runOnUiThread(() -> bootHandler.removeCallbacks(bootWatchdogRunnable));
+        }
+
+        @JavascriptInterface
+        public void openSystemSettings() {
+            runOnUiThread(() -> launchTvSystemSettingsSafe());
+        }
+
+        @JavascriptInterface
+        public void openHomeChooser() {
+            runOnUiThread(() -> launchHomeChooserSafe());
+        }
+
+        @JavascriptInterface
+        public void reloadLauncher() {
+            runOnUiThread(() -> retryLauncherLoad());
+        }
+    }
+
     private boolean isOkKeyCode(int keyCode) {
         return keyCode == KeyEvent.KEYCODE_DPAD_CENTER
             || keyCode == KeyEvent.KEYCODE_ENTER
             || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER;
     }
 
+    private int dp(int value) {
+        return Math.round(
+            TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                value,
+                getResources().getDisplayMetrics()
+            )
+        );
+    }
+
+    private void applySolidWindowBackground() {
+        try {
+            if (getWindow() != null) {
+                getWindow().setBackgroundDrawable(new ColorDrawable(LAUNCHER_BG_COLOR));
+                View decor = getWindow().getDecorView();
+                if (decor != null) {
+                    decor.setBackgroundColor(LAUNCHER_BG_COLOR);
+                }
+            }
+            View content = findViewById(android.R.id.content);
+            if (content != null) {
+                content.setBackgroundColor(LAUNCHER_BG_COLOR);
+            }
+        } catch (Throwable ignored) {
+            // Best-effort background enforcement
+        }
+    }
+
+    private void scheduleBootWatchdog() {
+        bootHandler.removeCallbacks(bootWatchdogRunnable);
+        if (!reactReady && !jsFallbackActive) {
+            bootHandler.postDelayed(bootWatchdogRunnable, NATIVE_BOOT_WATCHDOG_MS);
+        }
+    }
+
+    private StateListDrawable createFallbackButtonBackground() {
+        GradientDrawable focused = new GradientDrawable();
+        focused.setColor(0xFF232C3F);
+        focused.setCornerRadius(dp(14));
+        focused.setStroke(dp(2), Color.WHITE);
+
+        GradientDrawable normal = new GradientDrawable();
+        normal.setColor(0xFF141923);
+        normal.setCornerRadius(dp(14));
+        normal.setStroke(dp(1), 0x33FFFFFF);
+
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[] { android.R.attr.state_focused }, focused);
+        states.addState(new int[] { android.R.attr.state_pressed }, focused);
+        states.addState(new int[] { android.R.attr.state_selected }, focused);
+        states.addState(new int[] {}, normal);
+        return states;
+    }
+
+    private Button buildFallbackButton(String label, Runnable onClick) {
+        Button btn = new Button(this);
+        btn.setText(label);
+        btn.setAllCaps(false);
+        btn.setTextColor(Color.WHITE);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        btn.setFocusable(true);
+        btn.setFocusableInTouchMode(true);
+        btn.setBackground(createFallbackButtonBackground());
+        btn.setPadding(dp(24), dp(14), dp(24), dp(14));
+        btn.setOnClickListener(v -> onClick.run());
+        return btn;
+    }
+
+    private void showNativeHomeFallback(String reason) {
+        if (isFinishing() || isDestroyed()) return;
+        applySolidWindowBackground();
+        ViewGroup content = findViewById(android.R.id.content);
+        if (content == null) return;
+
+        if (nativeFallbackView != null) {
+            if (primaryFallbackBtn != null) {
+                primaryFallbackBtn.requestFocus();
+            }
+            return;
+        }
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
+        root.setBackgroundColor(LAUNCHER_BG_COLOR);
+        root.setPadding(dp(48), dp(40), dp(48), dp(40));
+        root.setLayoutParams(new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(0xFF0E121B);
+        cardBg.setCornerRadius(dp(24));
+        cardBg.setStroke(dp(1), 0x26FFFFFF);
+        card.setBackground(cardBg);
+        card.setPadding(dp(36), dp(32), dp(36), dp(32));
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+            dp(540),
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        root.addView(card, cardParams);
+
+        TextView title = new TextView(this);
+        title.setText("Ambient TV Launcher (Safe Home)");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        title.setGravity(Gravity.CENTER);
+        card.addView(title);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText(reason);
+        subtitle.setTextColor(0xB8F8FAFC);
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        subtitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        subParams.topMargin = dp(12);
+        subParams.bottomMargin = dp(24);
+        card.addView(subtitle, subParams);
+
+        LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        btnParams.topMargin = dp(10);
+
+        Button retryBtn = buildFallbackButton("Retry Home Screen", this::retryLauncherLoad);
+        Button settingsBtn = buildFallbackButton("Open Android TV Settings", this::launchTvSystemSettingsSafe);
+        Button homeBtn = buildFallbackButton("Switch Default Home App", this::launchHomeChooserSafe);
+
+        card.addView(retryBtn, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+        card.addView(settingsBtn, btnParams);
+        card.addView(homeBtn, new LinearLayout.LayoutParams(btnParams));
+
+        content.addView(root);
+        nativeFallbackView = root;
+        primaryFallbackBtn = retryBtn;
+        retryBtn.requestFocus();
+    }
+
+    private void hideNativeHomeFallback() {
+        if (nativeFallbackView == null) return;
+        try {
+            ViewGroup content = findViewById(android.R.id.content);
+            if (content != null) {
+                content.removeView(nativeFallbackView);
+            }
+        } catch (Throwable ignored) {
+            // Ignore detachment errors
+        }
+        nativeFallbackView = null;
+        primaryFallbackBtn = null;
+    }
+
+    private void retryLauncherLoad() {
+        reactReady = false;
+        jsFallbackActive = false;
+        hideNativeHomeFallback();
+        if (!bridgeInitFailed && getBridge() != null && getBridge().getWebView() != null) {
+            try {
+                scheduleBootWatchdog();
+                getBridge().getWebView().reload();
+                return;
+            } catch (Throwable ignored) {
+                // Fall through to activity recreate
+            }
+        }
+        try {
+            recreate();
+        } catch (Throwable ignored) {
+            showNativeHomeFallback("Unable to reload WebView right now. Try Android TV Settings or switch Home apps.");
+        }
+    }
+
+    private void launchTvSystemSettingsSafe() {
+        PackageManager pm = getPackageManager();
+        Intent[] candidates = new Intent[] {
+            new Intent(Settings.ACTION_SETTINGS).setPackage("com.android.tv.settings"),
+            new Intent(Settings.ACTION_SETTINGS),
+        };
+        for (Intent intent : candidates) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (intent.resolveActivity(pm) != null) {
+                    startActivity(intent);
+                    return;
+                }
+            } catch (Throwable ignored) {
+                // Try fallback
+            }
+        }
+    }
+
+    private void launchHomeChooserSafe() {
+        PackageManager pm = getPackageManager();
+        java.util.List<Intent> candidates = new java.util.ArrayList<>();
+        candidates.add(new Intent(Settings.ACTION_HOME_SETTINGS));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            candidates.add(new Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS));
+        }
+        candidates.add(new Intent(Settings.ACTION_SETTINGS).setPackage("com.android.tv.settings"));
+        candidates.add(new Intent(Settings.ACTION_SETTINGS));
+        for (Intent intent : candidates) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (intent.resolveActivity(pm) != null) {
+                    startActivity(intent);
+                    return;
+                }
+            } catch (Throwable ignored) {
+                // Try fallback
+            }
+        }
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        try {
+            if (getWindow() != null) {
+                getWindow().setBackgroundDrawable(new ColorDrawable(LAUNCHER_BG_COLOR));
+            }
+        } catch (Throwable ignored) {
+            // Best-effort pre-create background
+        }
+
         registerPlugin(TvSystemSettingsPlugin.class);
         registerPlugin(TvAppsPlugin.class);
-        super.onCreate(savedInstanceState);
+
+        try {
+            super.onCreate(savedInstanceState);
+        } catch (Throwable ex) {
+            bridgeInitFailed = true;
+        }
+
+        applySolidWindowBackground();
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (nativeFallbackView != null) {
+                    return;
+                }
                 if (getBridge() != null && getBridge().getWebView() != null) {
                     getBridge().getWebView().post(() ->
                         getBridge().getWebView().evaluateJavascript(
@@ -2765,10 +3095,55 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         });
+
+        if (bridgeInitFailed || getBridge() == null) {
+            bridgeInitFailed = true;
+            showNativeHomeFallback("WebView is still initializing on this TV. You can retry or open TV Settings.");
+            return;
+        }
+
+        try {
+            getBridge().addWebViewListener(new WebViewListener() {
+                @Override
+                public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                    runOnUiThread(() -> showNativeHomeFallback("The WebView renderer closed unexpectedly. Safe Home kept your launcher running."));
+                    return true;
+                }
+            });
+
+            WebView wv = getBridge().getWebView();
+            if (wv != null) {
+                wv.setBackgroundColor(LAUNCHER_BG_COLOR);
+                wv.addJavascriptInterface(new AmbientHomeGuard(), "AmbientHomeGuard");
+                wv.requestFocus();
+                scheduleBootWatchdog();
+            } else {
+                bridgeInitFailed = true;
+                showNativeHomeFallback("WebView could not be attached to the Home screen.");
+            }
+        } catch (Throwable ex) {
+            bridgeInitFailed = true;
+            showNativeHomeFallback("WebView setup encountered an error while starting the Home screen.");
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        try {
+            super.onNewIntent(intent);
+        } catch (Throwable ignored) {
+            // Keep Home alive on re-entry
+        }
+        if (nativeFallbackView != null && primaryFallbackBtn != null) {
+            primaryFallbackBtn.requestFocus();
+        }
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (nativeFallbackView != null) {
+            return super.dispatchKeyEvent(event);
+        }
         if (isOkKeyCode(event.getKeyCode())) {
             int action = event.getAction();
             if (action == KeyEvent.ACTION_DOWN) {
@@ -2801,12 +3176,13 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onDestroy() {
         okHandler.removeCallbacks(okLongPressRunnable);
+        bootHandler.removeCallbacks(bootWatchdogRunnable);
         super.onDestroy();
     }
 }
 `;
   fs.writeFileSync(mainActivityPath, mainActivityJava, 'utf8');
-  console.log('Generated MainActivity.java with native OK long-press & hardware Back bridge.');
+  console.log('Generated MainActivity.java with Home safe-mode fallback, WebView crash protection, and solid #050608 background.');
 }
 
 // Generate Android adaptive launcher icon & 16:9 TV banner VectorDrawables from user SVG logo
@@ -3326,7 +3702,7 @@ ${logoShapesXml}
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="#FF07080A" />
+            <solid android:color="#FF050608" />
         </shape>
     </item>
     <item
@@ -3340,27 +3716,40 @@ ${logoShapesXml}
   fs.writeFileSync(path.join(drawableDir, 'splash_logo.xml'), splashLogoXml, 'utf8');
   fs.writeFileSync(path.join(drawableDir, 'splash.xml'), splashLayerXml, 'utf8');
 
-  const stylesPath = path.join(resDir, 'values', 'styles.xml');
-  if (fs.existsSync(stylesPath)) {
-    let stylesXml = fs.readFileSync(stylesPath, 'utf8');
-    const launchStyleBlock = `    <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+  const valuesDir = path.join(resDir, 'values');
+  fs.mkdirSync(valuesDir, { recursive: true });
+  const stylesPath = path.join(valuesDir, 'styles.xml');
+  const stylesXmlContent = `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="Theme.AppCompat.NoActionBar">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowBackground">#050608</item>
+        <item name="android:colorBackground">#050608</item>
+        <item name="android:windowShowWallpaper">false</item>
+        <item name="android:statusBarColor">#050608</item>
+        <item name="android:navigationBarColor">#050608</item>
+    </style>
+
+    <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.NoActionBar">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowBackground">#050608</item>
+        <item name="android:colorBackground">#050608</item>
+        <item name="android:windowShowWallpaper">false</item>
+        <item name="android:statusBarColor">#050608</item>
+        <item name="android:navigationBarColor">#050608</item>
+    </style>
+
+    <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="android:windowBackground">@drawable/splash</item>
-        <item name="android:background">@drawable/splash</item>
-        <item name="windowSplashScreenBackground">#07080A</item>
+        <item name="windowSplashScreenBackground">#050608</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
         <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
-    </style>`;
-
-    if (/<style\s+name="AppTheme\.NoActionBarLaunch"[\s\S]*?<\/style>/.test(stylesXml)) {
-      stylesXml = stylesXml.replace(
-        /<style\s+name="AppTheme\.NoActionBarLaunch"[\s\S]*?<\/style>/,
-        launchStyleBlock.trimStart()
-      );
-    } else if (stylesXml.includes('</resources>')) {
-      stylesXml = stylesXml.replace('</resources>', `${launchStyleBlock}\n</resources>`);
-    }
-    fs.writeFileSync(stylesPath, stylesXml, 'utf8');
-  }
-  console.log('Configured custom Ambient TV icon launch splash screen.');
+    </style>
+</resources>
+`;
+  fs.writeFileSync(stylesPath, stylesXmlContent, 'utf8');
+  console.log('Configured solid #050608 Android TV app themes & launch splash screen.');
 }
 
