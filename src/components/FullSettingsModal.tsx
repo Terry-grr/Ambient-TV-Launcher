@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   CloudSun,
@@ -9,6 +9,7 @@ import {
   QrCode,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Sliders,
   Tv,
   X,
@@ -24,9 +25,18 @@ import {
   WeatherState,
   WeatherTag,
 } from '../types/launcher';
+import {
+  addNativeUpdateProgressListener,
+  ApkUpdateProgressEvent,
+  cancelNativeUpdateDownload,
+  canNativeInstallUpdates,
+  downloadAndInstallNativeUpdate,
+  openNativeInstallPermissionSettings,
+} from '../services/nativeApps';
 import { getEffectiveWeatherTags } from '../services/wallpaperCatalogService';
 import { testCustomCapFeed } from '../services/weatherService';
 import {
+  isSafeGithubReleaseAssetUrl,
   isSafeHttpsUrl,
   normalizeSafeHttpsFeedUrl,
   parseGithubRepoSlug,
@@ -61,6 +71,11 @@ interface GithubReleaseInfo {
   htmlUrl: string;
   apkUrl: string | null;
   apkName: string | null;
+  apkSizeBytes?: number;
+}
+
+function formatMegabytes(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function normalizeSemver(raw: string): [number, number, number] {
@@ -102,6 +117,14 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [latestRelease, setLatestRelease] = useState<GithubReleaseInfo | null>(null);
+  const [installStage, setInstallStage] = useState<
+    'idle' | 'downloading' | 'verifying' | 'permission-required' | 'installer-launched'
+  >('idle');
+  const [downloadProgress, setDownloadProgress] = useState<ApkUpdateProgressEvent | null>(null);
+  const [cachedUpdateReady, setCachedUpdateReady] = useState(false);
+  const [installPermGranted, setInstallPermGranted] = useState(true);
+  const [installError, setInstallError] = useState<string | null>(null);
+  const installActionBtnRef = useRef<HTMLButtonElement | null>(null);
   const [capFeedInput, setCapFeedInput] = useState(settings.customCapFeedUrl || '');
   const [capTesting, setCapTesting] = useState(false);
   const [showCapQrModal, setShowCapQrModal] = useState(false);
@@ -120,6 +143,68 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
     { id: 'github', label: 'GitHub', icon: GitBranch },
   ] as const;
 
+  useEffect(() => {
+    if (!isNativeAndroid) return;
+    let disposed = false;
+    let unsub: (() => void) | null = null;
+
+    void addNativeUpdateProgressListener((evt) => {
+      if (disposed) return;
+      setDownloadProgress(evt);
+      if (evt.status === 'downloading') {
+        setInstallStage('downloading');
+      } else if (evt.status === 'verifying') {
+        setInstallStage('verifying');
+      } else if (evt.status === 'permission-required') {
+        setInstallStage('permission-required');
+        setCachedUpdateReady(true);
+        setInstallPermGranted(false);
+      } else if (evt.status === 'installer-launched') {
+        setInstallStage('installer-launched');
+        setCachedUpdateReady(true);
+        setInstallPermGranted(true);
+      } else if (evt.status === 'cancelled') {
+        setInstallStage('idle');
+      }
+    }).then((remove) => {
+      if (disposed) {
+        remove();
+      } else {
+        unsub = remove;
+      }
+    });
+
+    return () => {
+      disposed = true;
+      if (unsub) unsub();
+    };
+  }, [isNativeAndroid]);
+
+  useEffect(() => {
+    if (!isNativeAndroid || installStage !== 'permission-required') return;
+
+    const recheckPermission = () => {
+      if (document.visibilityState === 'hidden') return;
+      void canNativeInstallUpdates().then((granted) => {
+        setInstallPermGranted(granted);
+        if (granted) {
+          setInstallError(null);
+          requestAnimationFrame(() =>
+            installActionBtnRef.current?.focus({ preventScroll: true })
+          );
+        }
+      });
+    };
+
+    recheckPermission();
+    window.addEventListener('focus', recheckPermission);
+    document.addEventListener('visibilitychange', recheckPermission);
+    return () => {
+      window.removeEventListener('focus', recheckPermission);
+      document.removeEventListener('visibilitychange', recheckPermission);
+    };
+  }, [isNativeAndroid, installStage]);
+
   const handleCheckUpdates = async () => {
     const slug = parseGithubRepoSlug(repoInput);
     if (!slug) {
@@ -131,6 +216,10 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
     onUpdateSettings({ publicReleaseRepo: slug });
     setCheckingUpdate(true);
     setUpdateError(null);
+    setInstallError(null);
+    setInstallStage('idle');
+    setDownloadProgress(null);
+    setCachedUpdateReady(false);
     setLatestRelease(null);
 
     try {
@@ -161,7 +250,7 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
       const rawApkUrl = typeof apkAsset?.browser_download_url === 'string'
         ? apkAsset.browser_download_url
         : '';
-      const safeApkUrl = isSafeHttpsUrl(rawApkUrl) ? rawApkUrl : null;
+      const safeApkUrl = isSafeGithubReleaseAssetUrl(rawApkUrl) ? rawApkUrl : null;
 
       const tagName = String(data.tag_name || 'v0.0.0');
       setLatestRelease({
@@ -175,11 +264,50 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
         htmlUrl: safeHtmlUrl,
         apkUrl: safeApkUrl,
         apkName: apkAsset?.name ?? null,
+        apkSizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : undefined,
       });
     } catch {
       setUpdateError('Could not reach GitHub right now.');
     } finally {
       setCheckingUpdate(false);
+    }
+  };
+
+  const handleDownloadAndInstall = async () => {
+    if (!isNativeAndroid || !latestRelease?.apkUrl) return;
+    setInstallError(null);
+    setInstallStage('downloading');
+    setDownloadProgress({
+      status: 'downloading',
+      bytesDownloaded: 0,
+      totalBytes: latestRelease.apkSizeBytes ?? 0,
+      percent: 0,
+    });
+
+    try {
+      const result = await downloadAndInstallNativeUpdate({
+        apkUrl: latestRelease.apkUrl,
+        versionTag: latestRelease.tagName,
+        expectedSizeBytes: latestRelease.apkSizeBytes,
+      });
+      if (result.status === 'permission-required') {
+        setCachedUpdateReady(true);
+        setInstallPermGranted(false);
+        setInstallStage('permission-required');
+      } else if (result.status === 'installer-launched') {
+        setCachedUpdateReady(true);
+        setInstallPermGranted(true);
+        setInstallStage('installer-launched');
+      } else if (result.status === 'cancelled') {
+        setInstallStage('idle');
+      }
+    } catch (err) {
+      setInstallStage('idle');
+      setInstallError(
+        err instanceof Error
+          ? err.message
+          : 'Could not download or launch the APK installer.'
+      );
     }
   };
 
@@ -799,20 +927,138 @@ export const FullSettingsModal: React.FC<FullSettingsModalProps> = ({
                     </p>
                   )}
 
-                  <div className="mt-2.5 flex flex-wrap gap-2">
-                    {latestRelease.apkUrl && (
-                      <a
-                        href={latestRelease.apkUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
-                      >
-                        <Download size={14} />
-                        <span>
-                          Download {latestRelease.apkName || 'APK'}
-                        </span>
-                      </a>
+                  {isNativeAndroid &&
+                    (installStage === 'downloading' || installStage === 'verifying') && (
+                      <div className="mt-3 rounded-xl border border-white/15 bg-white/[0.04] p-2.5">
+                        <div className="flex items-center justify-between gap-2 text-xs text-white/85">
+                          <span>
+                            {installStage === 'verifying'
+                              ? 'Verifying APK package…'
+                              : `Downloading update… ${downloadProgress?.percent ?? 0}%`}
+                          </span>
+                          {downloadProgress && downloadProgress.bytesDownloaded > 0 && (
+                            <span className="text-[11px] text-white/60 tabular-nums">
+                              {formatMegabytes(downloadProgress.bytesDownloaded)}
+                              {downloadProgress.totalBytes > 0
+                                ? ` / ${formatMegabytes(downloadProgress.totalBytes)}`
+                                : ''}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/12">
+                          <div
+                            className="h-full rounded-full bg-white transition-all duration-150"
+                            style={{
+                              width: `${
+                                installStage === 'verifying'
+                                  ? 100
+                                  : Math.max(4, downloadProgress?.percent ?? 0)
+                              }%`,
+                            }}
+                          />
+                        </div>
+                      </div>
                     )}
+
+                  {isNativeAndroid && installStage === 'permission-required' && (
+                    <div className="mt-3 rounded-xl border border-amber-400/35 bg-amber-500/12 p-3 text-xs leading-relaxed text-amber-100">
+                      <div className="flex items-center gap-2 font-semibold text-amber-200">
+                        <ShieldCheck size={15} className="shrink-0" />
+                        <span>
+                          {installPermGranted
+                            ? 'Install permission enabled — ready to update'
+                            : 'Allow app installs on this TV (one-time setup)'}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-amber-100/85">
+                        {installPermGranted
+                          ? 'Your verified APK is ready in cache. Select Install Downloaded Update below to open Android’s installer.'
+                          : 'Enable "Install unknown apps" for Ambient TV Launcher in Android TV Settings, then press Back to return and select Install Downloaded Update.'}
+                      </p>
+                    </div>
+                  )}
+
+                  {isNativeAndroid && installStage === 'installer-launched' && !installError && (
+                    <p className="mt-2.5 text-xs text-emerald-300">
+                      Opened Android’s installer — confirm Update on your TV screen to finish.
+                    </p>
+                  )}
+
+                  {installError && (
+                    <div className="mt-2.5 rounded-xl border border-amber-400/35 bg-amber-500/12 p-2.5 text-xs text-amber-200">
+                      {installError}
+                    </div>
+                  )}
+
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {latestRelease.apkUrl &&
+                      (isNativeAndroid ? (
+                        installStage === 'downloading' || installStage === 'verifying' ? (
+                          <button
+                            type="button"
+                            disabled={installStage === 'verifying'}
+                            onClick={() => void cancelNativeUpdateDownload()}
+                            className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 text-xs font-medium text-white hover:bg-white/18 disabled:opacity-50"
+                          >
+                            <X size={14} />
+                            <span>
+                              {installStage === 'verifying' ? 'Verifying…' : 'Cancel Download'}
+                            </span>
+                          </button>
+                        ) : installStage === 'permission-required' ? (
+                          <>
+                            {!installPermGranted && (
+                              <button
+                                type="button"
+                                onClick={() => void openNativeInstallPermissionSettings()}
+                                className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+                              >
+                                <ShieldCheck size={14} />
+                                <span>Allow App Installs</span>
+                              </button>
+                            )}
+                            <button
+                              ref={installActionBtnRef}
+                              type="button"
+                              onClick={() => void handleDownloadAndInstall()}
+                              className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl px-4 text-xs font-semibold ${
+                                installPermGranted
+                                  ? 'bg-white text-[#07080A] hover:bg-white/90'
+                                  : 'border border-white/20 bg-white/10 text-white hover:bg-white/18'
+                              }`}
+                            >
+                              <Download size={14} />
+                              <span>Install Downloaded Update</span>
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            ref={installActionBtnRef}
+                            type="button"
+                            onClick={() => void handleDownloadAndInstall()}
+                            className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+                          >
+                            <Download size={14} />
+                            <span>
+                              {cachedUpdateReady
+                                ? `Install ${latestRelease.apkName || 'Update'}`
+                                : `Download & Install ${latestRelease.apkName || 'APK'}`}
+                            </span>
+                          </button>
+                        )
+                      ) : (
+                        <a
+                          href={latestRelease.apkUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+                        >
+                          <Download size={14} />
+                          <span>
+                            Download {latestRelease.apkName || 'APK'}
+                          </span>
+                        </a>
+                      ))}
                     <a
                       href={latestRelease.htmlUrl}
                       target="_blank"

@@ -1,5 +1,6 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, PluginListenerHandle, registerPlugin } from '@capacitor/core';
 import { AppItem } from '../types/launcher';
+import { isSafeGithubReleaseAssetUrl } from '../utils/urlValidation';
 
 export interface NativeInstalledAppPayload {
   name: string;
@@ -12,11 +13,42 @@ export interface NativeInstalledAppPayload {
   isTvApp?: boolean;
 }
 
+export type ApkUpdateStage =
+  | 'downloading'
+  | 'verifying'
+  | 'permission-required'
+  | 'installer-launched'
+  | 'cancelled';
+
+export interface ApkUpdateProgressEvent {
+  status: ApkUpdateStage;
+  bytesDownloaded: number;
+  totalBytes: number;
+  percent: number;
+}
+
+export interface NativeUpdateInstallResult {
+  status: 'installer-launched' | 'permission-required' | 'cancelled';
+  cached: boolean;
+}
+
 interface TvAppsPlugin {
   getInstalledApps(): Promise<{ apps: NativeInstalledAppPayload[] }>;
   launchApp(options: { packageName: string }): Promise<{ launched: boolean; packageName: string }>;
   openAppDetails(options: { packageName: string }): Promise<{ opened: boolean }>;
   uninstallApp(options: { packageName: string }): Promise<{ initiated: boolean }>;
+  canInstallUpdates(): Promise<{ canInstall: boolean }>;
+  openInstallPermissionSettings(): Promise<{ opened: boolean }>;
+  downloadAndInstallUpdate(options: {
+    apkUrl: string;
+    versionTag?: string;
+    expectedSizeBytes?: number;
+  }): Promise<NativeUpdateInstallResult>;
+  cancelAppUpdateDownload(): Promise<{ cancelled: boolean }>;
+  addListener(
+    eventName: 'apkUpdateProgress',
+    listenerFunc: (event: ApkUpdateProgressEvent) => void
+  ): Promise<PluginListenerHandle>;
 }
 
 const TvApps = registerPlugin<TvAppsPlugin>('TvApps');
@@ -155,3 +187,63 @@ export async function uninstallNativeApp(packageName: string): Promise<boolean> 
     return false;
   }
 }
+
+export async function canNativeInstallUpdates(): Promise<boolean> {
+  if (!isNativeAndroidPlatform()) return false;
+  try {
+    const res = await TvApps.canInstallUpdates();
+    return Boolean(res?.canInstall);
+  } catch {
+    return false;
+  }
+}
+
+export async function openNativeInstallPermissionSettings(): Promise<boolean> {
+  if (!isNativeAndroidPlatform()) return false;
+  try {
+    const res = await TvApps.openInstallPermissionSettings();
+    return Boolean(res?.opened);
+  } catch {
+    return false;
+  }
+}
+
+export async function downloadAndInstallNativeUpdate(options: {
+  apkUrl: string;
+  versionTag?: string;
+  expectedSizeBytes?: number;
+}): Promise<NativeUpdateInstallResult> {
+  if (!isNativeAndroidPlatform()) {
+    throw new Error('In-app APK installation runs only in the Android TV app.');
+  }
+  if (!isSafeGithubReleaseAssetUrl(options.apkUrl)) {
+    throw new Error('Update URL must be a valid HTTPS GitHub release asset.');
+  }
+  return await TvApps.downloadAndInstallUpdate(options);
+}
+
+export async function cancelNativeUpdateDownload(): Promise<void> {
+  if (!isNativeAndroidPlatform()) return;
+  try {
+    await TvApps.cancelAppUpdateDownload();
+  } catch {
+    // Ignore cancellation race
+  }
+}
+
+export async function addNativeUpdateProgressListener(
+  onProgress: (event: ApkUpdateProgressEvent) => void
+): Promise<() => void> {
+  if (!isNativeAndroidPlatform()) {
+    return () => {};
+  }
+  try {
+    const handle = await TvApps.addListener('apkUpdateProgress', onProgress);
+    return () => {
+      void handle.remove();
+    };
+  } catch {
+    return () => {};
+  }
+}
+

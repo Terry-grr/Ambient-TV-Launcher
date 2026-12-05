@@ -22,6 +22,25 @@ export function isSafeHttpsUrl(raw: string): boolean {
   }
 }
 
+const TRUSTED_GITHUB_ASSET_HOSTS = new Set([
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+  'github-releases.githubusercontent.com',
+]);
+
+export function isSafeGithubReleaseAssetUrl(raw: string): boolean {
+  if (!isSafeHttpsUrl(raw)) return false;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== '443') return false;
+    return TRUSTED_GITHUB_ASSET_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 export function sanitizeWallpaperImageUrl(raw: string): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
