@@ -12,82 +12,112 @@ A calm, minimalist Android TV / Google TV home screen built around uninterrupted
 
 ## Features
 
-- **Minimalist Home Dock**: Centered 5-slot `16:9` radiused app dock with border-only selection aura animations, optional 12h/24h clock, and a 4-hour weather summary with severe-weather alerts.
+- **Ferrofluid Liquid-Glass UI**: Centered 5-slot `16:9` radiused app dock with border-only selection aura animations (`subtle`, `balanced`, `vivid`), translucent backdrop scrim controls, optional 12h/24h clock, and a 4-hour weather summary with severe-weather alerts.
 - **Ambient Mode (`D-pad Up`)**: Full-bleed artwork canvas with smooth overlapping cross-dissolves. All controls (title, QR attribution card, navigation arrows, and chevron) fade cleanly out after 10 seconds; press **Up** or tap to reveal, **Left/Right** to cycle wallpapers, and **OK** to inspect the artwork source.
-- **Weather-Synced Background Albums**: 250+ curated widescreen wallpapers across 11 categories (Nature, Landscape, Seascapes, Animals, Space, Satellite, Classical Paintings, Abstract & Modern, Ink & Minimalist, Architecture, Geometric), plus local device photo/folder albums and custom `https://` image URLs, with multi-tag weather filtering.
-- **All Apps Drawer (`D-pad Down`)**: Full installed app grid with long-press reordering, info modal, and restore defaults.
-- **Quick Settings & System Settings (`D-pad Left`)**: Quick toggles for inputs, display options, albums, weather, and a **Full Settings** shortcut that launches Android TV System Settings (`com.android.tv.settings` with standard Android Settings fallback).
+- **Weather-Synced Background Albums**: 250+ curated widescreen wallpapers across 11 categories (Nature, Landscape, Seascapes, Animals, Space, Satellite, Classical Paintings, Abstract & Modern, Ink & Minimalist, Architecture, Geometric), plus local device photo/folder albums (including QR phone upload) and custom `https://` image URLs, with multi-tag weather filtering.
+- **All Apps Drawer & Long-Press Management (`D-pad Down`)**: Full installed app grid with long-press menu, D-pad reordering, System App Info, cache clearing, and restore defaults.
+- **Quick Settings & System Settings (`D-pad Left`)**: Quick toggles for TV inputs, Bluetooth, display aura/scrim, albums, weather, and a **Full Settings** shortcut that launches Android TV System Settings (`com.android.tv.settings` with standard Android Settings fallback).
 - **In-App Update Checker**: Check this repository's latest GitHub Release directly inside **Main Settings → GitHub**.
 
 ---
 
-## Installing & Updating the APK
+## ADB Installation Guide (Default Home Launcher)
 
-1. Download the latest `.apk` file from the **Releases** page on this repository.
+1. Download the latest `.apk` file from the **Releases** page on this repository (referred to below as `app-release.apk`).
 2. Enable **Developer options → USB debugging / Wireless debugging** (or **Install unknown apps** for your file manager) on your Android TV / Google TV device.
-3. Sideload via ADB from a computer on the same Wi-Fi network:
-   ```bash
-   adb connect <TV_IP_ADDRESS>:5555
-   adb install -r ambient-tv-launcher-vX.Y.Z-release.apk
-   ```
-   *(If upgrading between a Debug APK and a Signed Release APK, run `adb uninstall com.ambient.tvlauncher` first because Android requires matching signing keys for in-place upgrades.)*
+3. Follow the steps below from a computer on the same Wi-Fi network.
 
----
+> [!CAUTION]
+> Always install and verify **Ambient TV Launcher** (`com.ambient.tvlauncher`) and set it as the default `HOME` activity **before** disabling the stock launcher. Never use `pm uninstall`—`pm disable-user --user 0` keeps system packages intact for instant recovery.
 
-## Safely Setting Ambient TV Launcher as Your Default Launcher (ADB)
-
-Android TV / Google TV normally forces the stock launcher back when you press the Home button unless it is disabled for the current user. **Always use `pm disable-user --user 0` instead of `pm uninstall`**, because disabling keeps the stock package intact on `/system` for instant recovery.
-
-### Step 1: Connect and Confirm Both Launchers Exist
-
-Never disable your stock launcher before confirming **Ambient TV Launcher** is installed and working!
+### 1. Connect to the TV via ADB
 
 ```bash
-adb connect <TV_IP_ADDRESS>:5555
-adb shell pm list packages | grep -iE "ambient|launcher"
+adb connect <TV_IP>:<PORT>
 ```
 
-Verify `package:com.ambient.tvlauncher` appears in the output, and open it once on the TV to make sure it renders normally.
+### 2. Verify the Device Connection
 
-### Step 2: Set the Default Home Activity
+Confirm your TV shows up as `device` (not `offline` or `unauthorized`; accept the debugging prompt on your TV screen if shown):
+
+```bash
+adb devices
+```
+
+### 3. Install the Ambient TV Launcher APK
+
+```bash
+adb install app-release.apk
+```
+
+*(If upgrading an existing install with matching signing keys, use `adb install -r app-release.apk`. If switching between a Debug APK and a Signed Release APK, run `adb uninstall com.ambient.tvlauncher` first because Android requires matching signing keys for in-place upgrades.)*
+
+### 4. Check Available Home Launchers
+
+List all installed `HOME` launcher components and note your device's stock launcher package name (for example `com.google.android.apps.tv.launcherx` on Google TV or `com.google.android.tvlauncher` on classic Android TV) to use as `<STOCK_LAUNCHER_PACKAGE>`:
+
+```bash
+adb shell cmd package query-activities --components -a android.intent.action.MAIN -c android.intent.category.HOME
+```
+
+### 5. Set Ambient TV Launcher as Home (Must Be Done First)
 
 ```bash
 adb shell cmd package set-home-activity com.ambient.tvlauncher/.MainActivity
 ```
 
-### Step 3: Safely Disable the Stock Launcher (Reversible)
+### 6. Disable the Stock Launcher (Reversible)
 
-Depending on your device OS, disable **one** of the following stock launcher packages (whichever appeared in Step 1):
-
-- **Google TV (Chromecast with Google TV, Google TV Streamer, newer Sony/TCL/Hisense):**
-  ```bash
-  adb shell pm disable-user --user 0 com.google.android.apps.tv.launcherx
-  adb shell pm disable-user --user 0 com.google.android.tungsten.setupwraith
-  ```
-- **Classic Android TV:**
-  ```bash
-  adb shell pm disable-user --user 0 com.google.android.tvlauncher
-  ```
-
-Press the **Home** button on your remote to confirm Ambient TV Launcher opens immediately.
-
-### Step 4: How to Restore the Stock Launcher Anytime
-
-If you ever want to switch back to Google TV / Android TV's default home screen, reconnect over ADB and re-enable the package:
+Replace `<STOCK_LAUNCHER_PACKAGE>` with the stock launcher package identified in Step 4:
 
 ```bash
-# Re-enable Google TV launcher
-adb shell pm enable com.google.android.apps.tv.launcherx
-adb shell pm enable com.google.android.tungsten.setupwraith
-
-# OR re-enable classic Android TV launcher
-adb shell pm enable com.google.android.tvlauncher
-
-# Reset Home activity back to stock
-adb shell cmd package set-home-activity com.google.android.apps.tv.launcherx/.HomeActivity
+adb shell pm disable-user --user 0 <STOCK_LAUNCHER_PACKAGE>
 ```
 
-*(Note: Some TV OEMs re-enable the stock launcher automatically after major Android system OTAs; if that happens, simply re-run Step 2 and Step 3.)*
+### 7. Disable Setup Wizard (Prevents Bootloops)
+
+On Google TV devices, disabling the stock launcher without disabling `setupwraith` can trigger setup/home-loop issues on boot:
+
+```bash
+adb shell pm disable-user --user 0 com.google.android.tungsten.setupwraith
+```
+
+### 8. Reboot the TV
+
+```bash
+adb reboot
+```
+
+After rebooting, the TV will boot directly into **Ambient TV Launcher**, and pressing the **Home** button on your physical remote will return to it. *(Note: Some TV OEMs re-enable the stock launcher automatically after major Android system OTAs; if that happens, simply re-run Steps 5–8.)*
+
+---
+
+## Recovery / Panic Button (Revert to Stock Launcher)
+
+> [!WARNING]
+> **EMERGENCY RECOVERY — TV FREEZE, BLACK SCREEN, OR BOOTLOOP**
+> If your TV freezes, fails to load the home screen, or bootloops after changing the default launcher, reconnect from your computer over ADB (wait ~30–60 seconds during boot for network/USB ADB to initialize) and run the commands below to immediately restore the stock launcher:
+
+```bash
+# Reconnect if using wireless ADB
+adb connect <TV_IP>:<PORT>
+
+# 1. Re-enable the stock launcher
+adb shell pm enable <STOCK_LAUNCHER_PACKAGE>
+
+# 2. Re-enable Google TV Setup Wizard
+adb shell pm enable com.google.android.tungsten.setupwraith
+
+# 3. Restore default HOME activity and reboot (if needed)
+adb shell cmd package set-home-activity <STOCK_LAUNCHER_PACKAGE>/.HomeActivity
+adb reboot
+```
+
+Common `<STOCK_LAUNCHER_PACKAGE>` values:
+- **Google TV**: `com.google.android.apps.tv.launcherx`
+- **Classic Android TV**: `com.google.android.tvlauncher`
+
+*(If `set-home-activity` complains about the activity class name on older Leanback builds, re-run `adb shell cmd package query-activities --components -a android.intent.action.MAIN -c android.intent.category.HOME` to inspect the exact component name, then reboot.)*
 
 ---
 
