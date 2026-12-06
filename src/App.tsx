@@ -970,6 +970,7 @@ export default function App() {
   // Shuffled non-repeating slideshow queue across active pool
   const shuffledQueueRef = useRef<string[]>([]);
   const wallpaperHistoryRef = useRef<string[]>([]);
+  const [nextSlideshowWallpaperId, setNextSlideshowWallpaperId] = useState<string | null>(null);
   const activePoolSignature = useMemo(
     () => activeSlideshowPool.map((w) => w.id).join('\u0000'),
     [activeSlideshowPool]
@@ -981,7 +982,9 @@ export default function App() {
     const ids = activeSlideshowPool.map((w) => w.id);
     const curId = activeWallpaperIdRef.current;
     const rest = ids.length > 1 ? ids.filter((id) => id !== curId) : ids;
-    shuffledQueueRef.current = shuffleIds(rest, curId);
+    const nextQueue = shuffleIds(rest, curId);
+    shuffledQueueRef.current = nextQueue;
+    setNextSlideshowWallpaperId(nextQueue[0] ?? null);
     wallpaperHistoryRef.current = [];
   }, [activePoolSignature, activeSlideshowPool]);
 
@@ -1001,6 +1004,7 @@ export default function App() {
 
     const [nextId, ...remaining] = queue;
     shuffledQueueRef.current = remaining;
+    setNextSlideshowWallpaperId(remaining[0] ?? null);
     if (nextId) {
       wallpaperHistoryRef.current = [
         ...wallpaperHistoryRef.current.slice(-59),
@@ -1028,10 +1032,12 @@ export default function App() {
     wallpaperHistoryRef.current = history;
 
     if (prevId) {
-      shuffledQueueRef.current = [
+      const nextQueue = [
         curId,
         ...shuffledQueueRef.current.filter((id) => id !== curId && id !== prevId),
       ];
+      shuffledQueueRef.current = nextQueue;
+      setNextSlideshowWallpaperId(nextQueue[0] ?? null);
       setActiveWallpaperId(prevId);
       return;
     }
@@ -1042,13 +1048,30 @@ export default function App() {
     const candidate =
       fallbackQueue.pop() ?? poolIds.find((id) => id !== curId);
     if (candidate) {
-      shuffledQueueRef.current = [
+      const nextQueue = [
         curId,
         ...fallbackQueue.filter((id) => id !== curId),
       ];
+      shuffledQueueRef.current = nextQueue;
+      setNextSlideshowWallpaperId(nextQueue[0] ?? null);
       setActiveWallpaperId(candidate);
     }
   }, [activeSlideshowPool, activeWallpaper.id]);
+
+  const nextWallpaper = useMemo(() => {
+    if (activeSlideshowPool.length <= 1) return null;
+    if (nextSlideshowWallpaperId) {
+      const queued = activeSlideshowPool.find(
+        (w) => w.id === nextSlideshowWallpaperId
+      );
+      if (queued && queued.id !== activeWallpaper.id) return queued;
+    }
+    const curIdx = activeSlideshowPool.findIndex((w) => w.id === activeWallpaper.id);
+    if (curIdx >= 0) {
+      return activeSlideshowPool[(curIdx + 1) % activeSlideshowPool.length] ?? null;
+    }
+    return activeSlideshowPool.find((w) => w.id !== activeWallpaper.id) ?? null;
+  }, [activeSlideshowPool, nextSlideshowWallpaperId, activeWallpaper.id]);
 
   // Slideshow timer
   useEffect(() => {
@@ -1783,6 +1806,37 @@ export default function App() {
   const pendingModalTextEditRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const handleDirectionRef = useRef(handleDirection);
   handleDirectionRef.current = handleDirection;
+  const lastDpadDispatchRef = useRef<number>(0);
+  const dpadDebounceTimerRef = useRef<number | null>(null);
+  const pendingDpadDirRef = useRef<'up' | 'down' | 'left' | 'right' | null>(null);
+  const dispatchDirectionDebounced = useCallback(
+    (dir: 'up' | 'down' | 'left' | 'right') => {
+      const DPAD_DEBOUNCE_MS = 50;
+      const now = performance.now();
+      const elapsed = now - lastDpadDispatchRef.current;
+      if (elapsed >= DPAD_DEBOUNCE_MS && dpadDebounceTimerRef.current === null) {
+        lastDpadDispatchRef.current = now;
+        handleDirectionRef.current(dir);
+        return;
+      }
+      pendingDpadDirRef.current = dir;
+      if (dpadDebounceTimerRef.current === null) {
+        const waitMs = Math.max(0, DPAD_DEBOUNCE_MS - elapsed);
+        dpadDebounceTimerRef.current = window.setTimeout(() => {
+          dpadDebounceTimerRef.current = null;
+          const nextDir = pendingDpadDirRef.current;
+          pendingDpadDirRef.current = null;
+          if (nextDir) {
+            lastDpadDispatchRef.current = performance.now();
+            handleDirectionRef.current(nextDir);
+          }
+        }, waitMs);
+      }
+    },
+    []
+  );
+  const dispatchDirectionRef = useRef(dispatchDirectionDebounced);
+  dispatchDirectionRef.current = dispatchDirectionDebounced;
   const handleBackRef = useRef(handleBack);
   handleBackRef.current = handleBack;
   const handleOkTapRef = useRef(handleOkTap);
@@ -1860,7 +1914,6 @@ export default function App() {
         !targetEl.readOnly &&
         targetEl.dataset.tvTextEditing === 'true';
       const dir = getRemoteDirection(e);
-      console.log('Key pressed:', e.key, 'dir:', dir, 'modal:', modalRef.current);
       if (dir) {
         try {
           window.AmbientHomeGuard?.notifyDpadHandled?.();
@@ -1899,7 +1952,7 @@ export default function App() {
           armTextInputBorderOnly(targetEl);
           if (!modalRef.current) targetEl.blur();
         }
-        handleDirectionRef.current(dir);
+        dispatchDirectionRef.current(dir);
         return;
       }
 
@@ -1923,7 +1976,7 @@ export default function App() {
             setTouchRemoteSuppressed(true);
             armTextInputBorderOnly(targetEl);
             if (!modalRef.current) targetEl.blur();
-            handleDirectionRef.current('left');
+            dispatchDirectionRef.current('left');
             return;
           }
           if (dir === 'right' && atEnd) {
@@ -1931,7 +1984,7 @@ export default function App() {
             setTouchRemoteSuppressed(true);
             armTextInputBorderOnly(targetEl);
             if (!modalRef.current) targetEl.blur();
-            handleDirectionRef.current('right');
+            dispatchDirectionRef.current('right');
             return;
           }
         }
@@ -1941,7 +1994,7 @@ export default function App() {
       if (dir === 'left' || dir === 'right') {
         e.preventDefault();
         setTouchRemoteSuppressed(true);
-        handleDirectionRef.current(dir);
+        dispatchDirectionRef.current(dir);
       } else if (isOkRemoteKey(e)) {
         if (tag === 'SELECT') return;
         if (isActivelyEditingTextInput) return;
@@ -2076,7 +2129,7 @@ export default function App() {
         }
       }
       setTouchRemoteSuppressed(true);
-      handleDirectionRef.current(detail);
+      dispatchDirectionRef.current(detail);
     };
 
     const onHardwareOkLongPress = () => {
@@ -2127,6 +2180,7 @@ export default function App() {
       window.removeEventListener('tv-hardware-ok-longpress-end', onHardwareOkLongPressEnd);
       window.removeEventListener('tv-suppress-touch-remote-wake', onSuppressTouchRemoteWake);
       if (enterHoldTimerRef.current) window.clearTimeout(enterHoldTimerRef.current);
+      if (dpadDebounceTimerRef.current) window.clearTimeout(dpadDebounceTimerRef.current);
     };
   }, []);
 
@@ -2219,6 +2273,7 @@ export default function App() {
       {/* Full-bleed Wallpaper Background Canvas with Smooth Cross-Dissolve */}
       <BackdropCanvas
         wallpaper={activeWallpaper}
+        nextWallpaper={nextWallpaper}
         scrimOpacity={settings.scrimOpacity}
         isAmbient={screen === 'ambient'}
         fastTransition={isNativeAndroid}
@@ -2474,7 +2529,7 @@ export default function App() {
       {/* Optional On-Screen Touch D-Pad Remote (auto-hides on hardware D-pad input) */}
       <TouchRemote
         visible={settings.showTouchRemote && !touchRemoteSuppressed}
-        onDirection={handleDirection}
+        onDirection={dispatchDirectionDebounced}
         onOkTap={handleOkTap}
         onOkLongPress={handleOkLongPress}
         onBack={handleBack}

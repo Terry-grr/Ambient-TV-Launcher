@@ -3,6 +3,7 @@ import { WallpaperItem } from '../types/launcher';
 
 interface BackdropCanvasProps {
   wallpaper: WallpaperItem;
+  nextWallpaper?: WallpaperItem | null;
   scrimOpacity: number;
   isAmbient: boolean;
   fastTransition?: boolean;
@@ -11,6 +12,7 @@ interface BackdropCanvasProps {
 
 export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
   wallpaper,
+  nextWallpaper = null,
   scrimOpacity,
   isAmbient,
   fastTransition = false,
@@ -112,6 +114,35 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
       }
     };
   }, [wallpaper]);
+
+  // Lazy preload strictly the next wallpaper once the current backdrop is settled
+  useEffect(() => {
+    if (
+      !nextWallpaper ||
+      nextWallpaper.id === wallpaper.id ||
+      incomingWallpaper !== null
+    ) {
+      return;
+    }
+    let cancelled = false;
+    let preload: HTMLImageElement | null = null;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      preload = new Image();
+      preload.referrerPolicy = 'no-referrer';
+      preload.decoding = 'async';
+      preload.src = nextWallpaper.imageUrl;
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (preload) {
+        preload.src = '';
+        preload = null;
+      }
+    };
+  }, [nextWallpaper, wallpaper.id, incomingWallpaper]);
 
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[#07080A]">

@@ -165,6 +165,7 @@ export const AlbumPickerModal = forwardRef<
     const [editCreator, setEditCreator] = useState('');
     const [editAlbum, setEditAlbum] = useState('');
     const [brokenIds, setBrokenIds] = useState<Record<string, boolean>>({});
+    const [inViewAlbumIds, setInViewAlbumIds] = useState<Record<string, boolean>>({});
     const [localAlbumInput, setLocalAlbumInput] = useState('');
     const [urlInput, setUrlInput] = useState('');
     const [titleInput, setTitleInput] = useState('');
@@ -389,6 +390,56 @@ export const AlbumPickerModal = forwardRef<
     weatherTagsMap,
     activeWeatherTag,
   ]);
+
+  const focusedCardId = focusedId.startsWith('ap-card-')
+    ? focusedId.slice('ap-card-'.length)
+    : null;
+  const nextCardId = useMemo(() => {
+    if (visibleWallpapers.length === 0) return null;
+    if (!focusedCardId) return visibleWallpapers[0].id;
+    const idx = visibleWallpapers.findIndex((w) => w.id === focusedCardId);
+    if (idx === -1) return visibleWallpapers[0].id;
+    return visibleWallpapers[idx + 1]?.id ?? null;
+  }, [visibleWallpapers, focusedCardId]);
+
+  useEffect(() => {
+    if (sectionTab !== 'images') return;
+    const root = bodyRef.current;
+    if (!root || typeof IntersectionObserver === 'undefined') return;
+
+    const cards = Array.from(root.querySelectorAll<HTMLElement>('[data-album-card]'));
+    if (cards.length === 0) {
+      setInViewAlbumIds({});
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setInViewAlbumIds((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const entry of entries) {
+            const id = (entry.target as HTMLElement).dataset.albumCard;
+            if (!id) continue;
+            if (entry.isIntersecting) {
+              if (!next[id]) {
+                next[id] = true;
+                changed = true;
+              }
+            } else if (next[id]) {
+              delete next[id];
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      },
+      { root, rootMargin: '160px 0px', threshold: 0.01 }
+    );
+
+    cards.forEach((card) => observer.observe(card));
+    return () => observer.disconnect();
+  }, [sectionTab, visibleWallpapers]);
 
   const poolCounts = useMemo(() => {
     const counts: Record<SlideshowPoolKey, number> = {
@@ -896,25 +947,32 @@ export const AlbumPickerModal = forwardRef<
                         >
                           <div className="relative aspect-video w-full overflow-hidden bg-black/50">
                             {!isBroken ? (
-                              <img
-                                src={item.imageUrl}
-                                alt={item.title}
-                                loading="lazy"
-                                decoding="async"
-                                referrerPolicy="no-referrer"
-                                onError={() =>
-                                  setBrokenIds((prev) => ({
-                                    ...prev,
-                                    [item.id]: true,
-                                  }))
-                                }
-                                style={
-                                  item.cropScale
-                                    ? { transform: `scale(${item.cropScale})` }
-                                    : undefined
-                                }
-                                className="h-full w-full object-cover"
-                              />
+                              inViewAlbumIds[item.id] ||
+                              isSelected ||
+                              item.id === focusedCardId ||
+                              item.id === nextCardId ? (
+                                <img
+                                  src={item.imageUrl}
+                                  alt={item.title}
+                                  loading="lazy"
+                                  decoding="async"
+                                  referrerPolicy="no-referrer"
+                                  onError={() =>
+                                    setBrokenIds((prev) => ({
+                                      ...prev,
+                                      [item.id]: true,
+                                    }))
+                                  }
+                                  style={
+                                    item.cropScale
+                                      ? { transform: `scale(${item.cropScale})` }
+                                      : undefined
+                                  }
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <div className="h-full w-full bg-gradient-to-br from-[#141925] to-[#0a0d13]" />
+                              )
                             ) : (
                               <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-gradient-to-br from-[#161c28] to-[#0a0d13] p-3 text-center text-white/55">
                                 <ImageIcon size={20} />

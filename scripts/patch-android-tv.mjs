@@ -147,6 +147,7 @@ if (mainActivityPattern.test(manifest)) {
     mainActivityPattern,
     (_full, openTag, activityBody, closeTag) => {
       let updatedOpenTag = ensureActivityAttr(openTag, 'android:exported', 'true');
+      updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:hardwareAccelerated', 'true');
       updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:launchMode', 'singleTask');
       updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:theme', '@style/AppTheme.NoActionBar');
       updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:stateNotNeeded', 'true');
@@ -3619,6 +3620,10 @@ public class MainActivity extends BridgeActivity {
             WebView wv = webViewHost.findViewById(com.getcapacitor.android.R.id.webview);
             if (wv != null) {
                 wv.setBackgroundColor(LAUNCHER_BG_COLOR);
+                wv.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+                }
                 wv.setFocusable(true);
                 wv.setFocusableInTouchMode(true);
                 // Attach JS bridge interface BEFORE Bridge.loadWebView() calls webView.loadUrl()
@@ -3669,6 +3674,7 @@ public class MainActivity extends BridgeActivity {
         applySolidWindowBackground();
         try {
             if (getWindow() != null) {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
             }
@@ -3721,6 +3727,10 @@ public class MainActivity extends BridgeActivity {
         }
 
         final WebView wv = getBridge().getWebView();
+        wv.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        }
         Log.i(LOG_TAG, "Bridge ready in onCreate. appUrl=" + getBridge().getAppUrl());
 
         // Subclass BridgeWebChromeClient while still in CREATED state to forward console logs to Logcat
