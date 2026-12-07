@@ -536,6 +536,7 @@ export const DEFAULT_SETTINGS: LauncherSettings = {
   clockFormat: '12h',
   scrimOpacity: 0.56,
   ferrofluidIntensity: 'balanced',
+  animationQuality: 'smooth',
   slideshowIntervalSec: 45,
   slideshowPools: DEFAULT_SLIDESHOW_POOLS,
   customAlbumPools: {},
@@ -546,6 +547,7 @@ export const DEFAULT_SETTINGS: LauncherSettings = {
   activeInput: 'HDMI 1',
   wifiEnabled: true,
   wifiNetwork: 'LivingRoom_5GHz',
+  savedWifiPasswords: {},
   bluetoothEnabled: true,
   bluetoothDevices: [
     { id: 'bt-remote', name: 'Google TV Voice Remote', type: 'remote', connected: true, battery: 84 },

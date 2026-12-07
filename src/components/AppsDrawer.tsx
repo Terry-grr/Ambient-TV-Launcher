@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { ArrowLeftRight, Check, ChevronUp } from 'lucide-react';
 import {
+  AnimationQuality,
   AppItem,
   FerrofluidIntensity,
   WeatherState,
@@ -17,6 +18,7 @@ interface AppsDrawerProps {
   timeText: string;
   weather: WeatherState;
   ferrofluidIntensity: FerrofluidIntensity;
+  animationQuality?: AnimationQuality;
   liteMode?: boolean;
   onFocusIndex: (index: number) => void;
   onSelectApp: (app: AppItem, index: number) => void;
@@ -34,6 +36,7 @@ export const AppsDrawer: React.FC<AppsDrawerProps> = ({
   timeText,
   weather,
   ferrofluidIntensity,
+  animationQuality,
   liteMode = false,
   onFocusIndex,
   onSelectApp,
@@ -47,6 +50,11 @@ export const AppsDrawer: React.FC<AppsDrawerProps> = ({
 
   const getTileEl = useCallback((key: string) => tileRefs.current[key] ?? null, []);
 
+  const effectiveQuality: AnimationQuality =
+    animationQuality ?? (liteMode ? 'smooth' : 'polished');
+  const instantScroll =
+    effectiveQuality === 'basic' || (liteMode && effectiveQuality !== 'polished');
+
   const pinnedApps = apps.slice(0, 5);
   const drawerApps = apps.slice(5);
   const movingApp = movingAppId ? apps.find((a) => a.id === movingAppId) : null;
@@ -56,7 +64,7 @@ export const AppsDrawer: React.FC<AppsDrawerProps> = ({
     const container = gridContainerRef.current;
     if (!container || !activeKey) return;
     if (focusedIndex < 5) {
-      container.scrollTo({ top: 0, behavior: liteMode ? 'auto' : 'smooth' });
+      container.scrollTo({ top: 0, behavior: instantScroll ? 'auto' : 'smooth' });
       return;
     }
     const tileEl = tileRefs.current[activeKey];
@@ -64,9 +72,9 @@ export const AppsDrawer: React.FC<AppsDrawerProps> = ({
     scrollTarget?.scrollIntoView({
       block: 'nearest',
       inline: 'nearest',
-      behavior: liteMode ? 'auto' : 'smooth',
+      behavior: instantScroll ? 'auto' : 'smooth',
     });
-  }, [focusedIndex, activeKey, liteMode]);
+  }, [focusedIndex, activeKey, instantScroll]);
 
   return (
     <div className="tv-surface relative flex h-full w-full flex-col justify-between bg-[#07080A]/65 p-5 backdrop-blur-2xl sm:px-14 sm:py-10">
@@ -129,6 +137,7 @@ export const AppsDrawer: React.FC<AppsDrawerProps> = ({
           activeKey={activeKey}
           getElementByKey={getTileEl}
           intensity={ferrofluidIntensity}
+          animationQuality={effectiveQuality}
           borderRadius={12}
           variant="tile"
           pulseActive={Boolean(movingAppId)}

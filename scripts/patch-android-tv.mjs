@@ -17,6 +17,9 @@ let manifest = fs.readFileSync(manifestPath, 'utf8');
 const requiredPermissions = [
   { name: 'android.permission.INTERNET' },
   { name: 'android.permission.ACCESS_COARSE_LOCATION' },
+  { name: 'android.permission.ACCESS_FINE_LOCATION' },
+  { name: 'android.permission.ACCESS_WIFI_STATE' },
+  { name: 'android.permission.ACCESS_NETWORK_STATE' },
   { name: 'android.permission.QUERY_ALL_PACKAGES' },
   { name: 'android.permission.REQUEST_DELETE_PACKAGES' },
   { name: 'android.permission.BLUETOOTH', maxSdk: 30 },
@@ -59,6 +62,9 @@ const queriesBlock = `    <queries>
         </intent>
         <intent>
             <action android:name="android.settings.BLUETOOTH_SETTINGS" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.WIFI_SETTINGS" />
         </intent>
         <intent>
             <action android:name="android.settings.DISPLAY_SETTINGS" />
@@ -287,7 +293,14 @@ import android.content.pm.PackageManager;
 import android.media.tv.TvContract;
 import android.media.tv.TvInputInfo;
 import android.media.tv.TvInputManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
 import android.net.Uri;
+import android.net.wifi.ScanResult;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.SystemClock;
 import android.provider.Settings;
@@ -339,6 +352,10 @@ import org.json.JSONObject;
         @Permission(
             strings = { "android.permission.BLUETOOTH_CONNECT" },
             alias = "bluetooth"
+        ),
+        @Permission(
+            strings = { "android.permission.ACCESS_FINE_LOCATION" },
+            alias = "wifiLocation"
         )
     }
 )
@@ -351,6 +368,16 @@ public class TvSystemSettingsPlugin extends Plugin {
         return ContextCompat.checkSelfPermission(
             getContext(),
             "android.permission.BLUETOOTH_CONNECT"
+        ) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean hasFineLocationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return true;
+        }
+        return ContextCompat.checkSelfPermission(
+            getContext(),
+            "android.permission.ACCESS_FINE_LOCATION"
         ) == PackageManager.PERMISSION_GRANTED;
     }
 
@@ -487,6 +514,207 @@ public class TvSystemSettingsPlugin extends Plugin {
             call.resolve(result);
         } catch (Exception ex) {
             call.reject("Unable to open Bluetooth settings", ex);
+        }
+    }
+
+    @PluginMethod
+    public void openWifiSettings(PluginCall call) {
+        try {
+            String target = launchSettingsAction(Settings.ACTION_WIFI_SETTINGS);
+            JSObject result = new JSObject();
+            result.put("target", target);
+            call.resolve(result);
+        } catch (Exception ex) {
+            call.reject("Unable to open Wi-Fi settings", ex);
+        }
+    }
+
+    @PluginMethod
+    public void requestWifiPermission(PluginCall call) {
+        if (hasFineLocationPermission()) {
+            JSObject res = new JSObject();
+            res.put("granted", true);
+            call.resolve(res);
+            return;
+        }
+        requestPermissionForAlias("wifiLocation", call, "wifiLocationPermsCallback");
+    }
+
+    @PermissionCallback
+    private void wifiLocationPermsCallback(PluginCall call) {
+        boolean granted = hasFineLocationPermission() ||
+            getPermissionState("wifiLocation") == PermissionState.GRANTED;
+        JSObject res = new JSObject();
+        res.put("granted", granted);
+        call.resolve(res);
+    }
+
+    private String cleanSsid(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.length() >= 2 && s.charAt(0) == '"' && s.charAt(s.length() - 1) == '"') {
+            s = s.substring(1, s.length() - 1).trim();
+        }
+        if (s.isEmpty() || "<unknown ssid>".equalsIgnoreCase(s) || "0x".equalsIgnoreCase(s)) {
+            return "";
+        }
+        return s;
+    }
+
+    private String mapRssiSignalLabel(int rssiDbm) {
+        if (rssiDbm >= -55) return "Excellent";
+        if (rssiDbm >= -67) return "Good";
+        if (rssiDbm >= -78) return "Fair";
+        return "Weak";
+    }
+
+    @PluginMethod
+    public void getWifiStatus(PluginCall call) {
+        try {
+            WifiManager wifiManager = (WifiManager) getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            ConnectivityManager connManager = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+            boolean hasLocation = hasFineLocationPermission();
+
+            boolean wifiEnabled = false;
+            if (wifiManager != null) {
+                try {
+                    wifiEnabled = wifiManager.isWifiEnabled();
+                } catch (Throwable ignored) {
+                    wifiEnabled = false;
+                }
+            }
+
+            boolean connectedToWifi = false;
+            WifiInfo activeWifiInfo = null;
+
+            if (connManager != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    try {
+                        Network activeNetwork = connManager.getActiveNetwork();
+                        if (activeNetwork != null) {
+                            NetworkCapabilities caps = connManager.getNetworkCapabilities(activeNetwork);
+                            if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                                connectedToWifi = true;
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    Object tInfo = caps.getTransportInfo();
+                                    if (tInfo instanceof WifiInfo) {
+                                        activeWifiInfo = (WifiInfo) tInfo;
+                                    }
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                        // Fall back to WifiManager below
+                    }
+                } else {
+                    try {
+                        @SuppressWarnings("deprecation")
+                        NetworkInfo netInfo = connManager.getActiveNetworkInfo();
+                        if (netInfo != null && netInfo.isConnected() && netInfo.getType() == ConnectivityManager.TYPE_WIFI) {
+                            connectedToWifi = true;
+                        }
+                    } catch (Throwable ignored) {
+                        // Ignore legacy network check errors
+                    }
+                }
+            }
+
+            if (activeWifiInfo == null && wifiManager != null) {
+                try {
+                    @SuppressWarnings("deprecation")
+                    WifiInfo legacyInfo = wifiManager.getConnectionInfo();
+                    activeWifiInfo = legacyInfo;
+                } catch (Throwable ignored) {
+                    activeWifiInfo = null;
+                }
+            }
+
+            String connectedSsid = activeWifiInfo != null ? cleanSsid(activeWifiInfo.getSSID()) : "";
+            if (!connectedToWifi && activeWifiInfo != null && activeWifiInfo.getNetworkId() != -1 && !connectedSsid.isEmpty()) {
+                connectedToWifi = true;
+            }
+
+            JSObject connectedObj = null;
+            JSObject strongestObj = null;
+            boolean permissionRequired = false;
+
+            if (connectedToWifi) {
+                if (connectedSsid.isEmpty() && !hasLocation) {
+                    permissionRequired = true;
+                }
+                int rssi = activeWifiInfo != null ? activeWifiInfo.getRssi() : -60;
+                if (rssi < -120 || rssi > 0) rssi = -60;
+                connectedObj = new JSObject();
+                connectedObj.put("ssid", !connectedSsid.isEmpty() ? connectedSsid : "Connected Wi-Fi");
+                connectedObj.put("signalLabel", mapRssiSignalLabel(rssi));
+                connectedObj.put("rssiDbm", rssi);
+                connectedObj.put("secured", true);
+                connectedObj.put("securityType", "WPA");
+                if (activeWifiInfo != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && activeWifiInfo.getFrequency() > 0) {
+                        connectedObj.put("frequencyMhz", activeWifiInfo.getFrequency());
+                    }
+                    if (activeWifiInfo.getLinkSpeed() > 0) {
+                        connectedObj.put("linkSpeedMbps", activeWifiInfo.getLinkSpeed());
+                    }
+                }
+                InetAddress lanIp = resolveLocalLanIpv4();
+                if (lanIp != null && lanIp.getHostAddress() != null) {
+                    connectedObj.put("ipAddress", lanIp.getHostAddress());
+                }
+            } else if (wifiEnabled && wifiManager != null) {
+                if (!hasLocation) {
+                    permissionRequired = true;
+                } else {
+                    try {
+                        List<ScanResult> scans = wifiManager.getScanResults();
+                        ScanResult best = null;
+                        if (scans != null) {
+                            for (ScanResult sr : scans) {
+                                if (sr == null) continue;
+                                String srSsid = cleanSsid(sr.SSID);
+                                if (srSsid.isEmpty()) continue;
+                                if (best == null || sr.level > best.level) {
+                                    best = sr;
+                                }
+                            }
+                        }
+                        if (best != null) {
+                            String caps = best.capabilities != null ? best.capabilities.toUpperCase(Locale.US) : "";
+                            String secType = "nopass";
+                            if (caps.contains("WPA") || caps.contains("SAE") || caps.contains("PSK") || caps.contains("EAP")) {
+                                secType = "WPA";
+                            } else if (caps.contains("WEP")) {
+                                secType = "WEP";
+                            }
+                            strongestObj = new JSObject();
+                            strongestObj.put("ssid", cleanSsid(best.SSID));
+                            strongestObj.put("signalLabel", mapRssiSignalLabel(best.level));
+                            strongestObj.put("rssiDbm", best.level);
+                            strongestObj.put("secured", !"nopass".equals(secType));
+                            strongestObj.put("securityType", secType);
+                            if (best.frequency > 0) {
+                                strongestObj.put("frequencyMhz", best.frequency);
+                            }
+                        }
+                    } catch (SecurityException ignored) {
+                        permissionRequired = true;
+                    } catch (Throwable ignored) {
+                        // Ignore scan query issues
+                    }
+                }
+            }
+
+            JSObject res = new JSObject();
+            res.put("supported", wifiManager != null);
+            res.put("wifiEnabled", wifiEnabled);
+            res.put("connected", connectedToWifi);
+            res.put("permissionRequired", permissionRequired);
+            res.put("network", connectedObj != null ? connectedObj : JSONObject.NULL);
+            res.put("strongestAvailable", strongestObj != null ? strongestObj : JSONObject.NULL);
+            call.resolve(res);
+        } catch (Exception ex) {
+            call.reject("Unable to read Wi-Fi status", ex);
         }
     }
 

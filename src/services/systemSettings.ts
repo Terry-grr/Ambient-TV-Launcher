@@ -1,5 +1,11 @@
 import { Capacitor, PluginListenerHandle, registerPlugin } from '@capacitor/core';
-import { BluetoothDevice, TvInputDevice } from '../types/launcher';
+import {
+  BluetoothDevice,
+  TvInputDevice,
+  WifiNetworkInfo,
+  WifiSecurityType,
+  WifiStatusSnapshot,
+} from '../types/launcher';
 
 interface NativeBluetoothDevicePayload {
   id: string;
@@ -20,9 +26,21 @@ interface NativeTvInputPayload {
   packageName?: string;
 }
 
+interface NativeWifiNetworkPayload {
+  ssid: string;
+  signalLabel?: string;
+  rssiDbm?: number;
+  secured?: boolean;
+  securityType?: WifiSecurityType;
+  frequencyMhz?: number;
+  linkSpeedMbps?: number;
+  ipAddress?: string;
+}
+
 interface TvSystemSettingsPlugin {
   openSystemSettings(): Promise<{ target: string }>;
   openBluetoothSettings(): Promise<{ target: string }>;
+  openWifiSettings(): Promise<{ target: string }>;
   openTvInputSettings(): Promise<{ target: string }>;
   getTvInputs(): Promise<{
     supported: boolean;
@@ -32,6 +50,15 @@ interface TvSystemSettingsPlugin {
     switched: boolean;
     method: string;
   }>;
+  getWifiStatus(): Promise<{
+    supported?: boolean;
+    wifiEnabled: boolean;
+    connected: boolean;
+    permissionRequired?: boolean;
+    network?: NativeWifiNetworkPayload | null;
+    strongestAvailable?: NativeWifiNetworkPayload | null;
+  }>;
+  requestWifiPermission(): Promise<{ granted: boolean }>;
   getBluetoothDevices(): Promise<{
     enabled: boolean;
     permissionRequired?: boolean;
@@ -293,6 +320,92 @@ export async function toggleNativeBluetooth(
     };
   } catch {
     return { changed: false, openedSettings: false, enabled: !enable };
+  }
+}
+
+function mapNativeWifiNetwork(
+  raw?: NativeWifiNetworkPayload | null
+): WifiNetworkInfo | null {
+  if (!raw || typeof raw.ssid !== 'string') return null;
+  const cleanSsid = raw.ssid.trim();
+  if (!cleanSsid) return null;
+  const securityType: WifiSecurityType =
+    raw.securityType === 'WEP' || raw.securityType === 'nopass'
+      ? raw.securityType
+      : raw.secured === false
+      ? 'nopass'
+      : 'WPA';
+  return {
+    ssid: cleanSsid,
+    signalLabel: (raw.signalLabel || 'Good').trim(),
+    rssiDbm: typeof raw.rssiDbm === 'number' ? raw.rssiDbm : undefined,
+    secured: securityType !== 'nopass',
+    securityType,
+    frequencyMhz:
+      typeof raw.frequencyMhz === 'number' && raw.frequencyMhz > 0
+        ? raw.frequencyMhz
+        : undefined,
+    linkSpeedMbps:
+      typeof raw.linkSpeedMbps === 'number' && raw.linkSpeedMbps > 0
+        ? raw.linkSpeedMbps
+        : undefined,
+    ipAddress:
+      typeof raw.ipAddress === 'string' && raw.ipAddress.trim()
+        ? raw.ipAddress.trim()
+        : undefined,
+  };
+}
+
+export async function openAndroidWifiSettings(): Promise<SystemSettingsLaunchResult> {
+  if (!Capacitor.isNativePlatform()) {
+    return {
+      launched: false,
+      target: 'android.settings.WIFI_SETTINGS',
+      reason: 'web-preview',
+    };
+  }
+
+  try {
+    const result = await TvSystemSettings.openWifiSettings();
+    return {
+      launched: true,
+      target: result?.target || 'android.settings.WIFI_SETTINGS',
+    };
+  } catch {
+    return {
+      launched: false,
+      target: 'android.settings.WIFI_SETTINGS',
+      reason: 'error',
+    };
+  }
+}
+
+export async function getNativeWifiStatus(): Promise<WifiStatusSnapshot | null> {
+  if (!Capacitor.isNativePlatform()) {
+    return null;
+  }
+
+  try {
+    const res = await TvSystemSettings.getWifiStatus();
+    return {
+      wifiEnabled: Boolean(res?.wifiEnabled),
+      connected: Boolean(res?.connected),
+      permissionRequired: Boolean(res?.permissionRequired),
+      network: mapNativeWifiNetwork(res?.network),
+      strongestAvailable: mapNativeWifiNetwork(res?.strongestAvailable),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function requestNativeWifiPermission(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false;
+  try {
+    const res = await TvSystemSettings.requestWifiPermission();
+    return Boolean(res?.granted);
+  } catch {
+    return false;
   }
 }
 

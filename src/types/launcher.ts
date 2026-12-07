@@ -6,6 +6,7 @@ export type LauncherScreen =
   | 'weather';
 
 export type FerrofluidIntensity = 'subtle' | 'balanced' | 'vivid';
+export type AnimationQuality = 'basic' | 'smooth' | 'polished';
 export type ClockFormat = '12h' | '24h';
 export type CuratedCategory =
   | 'nature'
@@ -164,6 +165,27 @@ export interface BluetoothDevice {
   address?: string;
 }
 
+export type WifiSecurityType = 'WPA' | 'WEP' | 'nopass';
+
+export interface WifiNetworkInfo {
+  ssid: string;
+  signalLabel: string;
+  rssiDbm?: number;
+  secured: boolean;
+  securityType: WifiSecurityType;
+  frequencyMhz?: number;
+  linkSpeedMbps?: number;
+  ipAddress?: string;
+}
+
+export interface WifiStatusSnapshot {
+  wifiEnabled: boolean;
+  connected: boolean;
+  permissionRequired: boolean;
+  network: WifiNetworkInfo | null;
+  strongestAvailable: WifiNetworkInfo | null;
+}
+
 export interface TvInputDevice {
   id: string;
   name: string;
@@ -179,6 +201,7 @@ export interface LauncherSettings {
   clockFormat: ClockFormat;
   scrimOpacity: number; // 0.35 to 0.85
   ferrofluidIntensity: FerrofluidIntensity;
+  animationQuality: AnimationQuality;
   slideshowIntervalSec: number; // -1 = indefinite (manual only), 0 = off, 20, 45, 90, 120, 180, 240
   slideshowPools: Record<SlideshowPoolKey, boolean>;
   customAlbumPools: Record<string, boolean>;
@@ -189,6 +212,7 @@ export interface LauncherSettings {
   activeInput: string;
   wifiEnabled: boolean;
   wifiNetwork: string;
+  savedWifiPasswords: Record<string, string>;
   bluetoothEnabled: boolean;
   bluetoothDevices: BluetoothDevice[];
   showTouchRemote: boolean;
@@ -201,4 +225,5 @@ export type ModalOverlay =
   | { type: 'app-info'; appId: string }
   | { type: 'full-settings'; tab: 'display' | 'weather' | 'albums' | 'apps' | 'github' }
   | { type: 'album-picker' }
-  | { type: 'qr-detail' };
+  | { type: 'qr-detail' }
+  | { type: 'wifi-qr' };

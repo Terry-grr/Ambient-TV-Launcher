@@ -14,6 +14,7 @@ import {
   DEFAULT_TV_INPUTS,
 } from './data/defaults';
 import {
+  AnimationQuality,
   AppItem,
   BluetoothDevice,
   CuratedCategory,
@@ -26,6 +27,7 @@ import {
   WallpaperItem,
   WeatherState,
   WeatherTag,
+  WifiStatusSnapshot,
 } from './types/launcher';
 import {
   clearLocalAlbumPhotos,
@@ -53,10 +55,13 @@ import {
 import {
   getNativeBluetoothState,
   getNativeTvInputs,
+  getNativeWifiStatus,
   openAndroidBluetoothSettings,
   openAndroidInputSettings,
   openAndroidSystemSettings,
+  openAndroidWifiSettings,
   requestNativeBluetoothPermission,
+  requestNativeWifiPermission,
   showAndroidSoftKeyboardForElement,
   switchNativeTvInput,
   toggleNativeBluetooth,
@@ -101,6 +106,10 @@ import {
   FullSettingsHandle,
   FullSettingsModal,
 } from './components/FullSettingsModal';
+import {
+  WifiShareQrHandle,
+  WifiShareQrModal,
+} from './components/WifiShareQrModal';
 
 const STORAGE_KEYS = {
   apps: 'ambient_tv_apps_v1',
@@ -416,6 +425,7 @@ export default function App() {
   const albumPickerRef = useRef<AlbumPickerHandle | null>(null);
   const appActionRef = useRef<AppActionHandle | null>(null);
   const systemAppInfoRef = useRef<SystemAppInfoHandle | null>(null);
+  const wifiQrRef = useRef<WifiShareQrHandle | null>(null);
   const [touchRemoteSuppressed, setTouchRemoteSuppressed] = useState<boolean>(false);
   const [weatherFocus, setWeatherFocus] = useState<WeatherDrawerFocus>({
     section: 'hourly',
@@ -427,6 +437,9 @@ export default function App() {
   const [btPermissionRequired, setBtPermissionRequired] = useState<boolean>(false);
   const [btLoading, setBtLoading] = useState<boolean>(false);
   const btRefreshInFlightRef = useRef(false);
+  const [nativeWifiStatus, setNativeWifiStatus] = useState<WifiStatusSnapshot | null>(null);
+  const [wifiLoading, setWifiLoading] = useState<boolean>(false);
+  const wifiRefreshInFlightRef = useRef(false);
   const [inputsLoading, setInputsLoading] = useState<boolean>(false);
   const inputsRefreshInFlightRef = useRef(false);
 
@@ -456,14 +469,6 @@ export default function App() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!isNativeAndroid) return;
-    document.documentElement.classList.add('tv-perf');
-    return () => {
-      document.documentElement.classList.remove('tv-perf');
-    };
-  }, [isNativeAndroid]);
-
   // Apps & Settings persisted locally (web preview uses DEFAULT_APPS; Android TV loads real apps)
   const [apps, setApps] = useState<AppItem[]>(() =>
     isNativeAndroid
@@ -488,9 +493,30 @@ export default function App() {
         customAlbumPools[cleanKey] = v;
       }
     }
+    const rawSavedWifi =
+      stored.savedWifiPasswords &&
+      typeof stored.savedWifiPasswords === 'object' &&
+      !Array.isArray(stored.savedWifiPasswords)
+        ? stored.savedWifiPasswords
+        : {};
+    const savedWifiPasswords: Record<string, string> = {};
+    for (const [ssidKey, passVal] of Object.entries(rawSavedWifi)) {
+      if (ssidKey.trim() && typeof passVal === 'string') {
+        savedWifiPasswords[ssidKey.trim()] = passVal;
+      }
+    }
+    const animationQuality: AnimationQuality =
+      stored.animationQuality === 'basic' ||
+      stored.animationQuality === 'smooth' ||
+      stored.animationQuality === 'polished'
+        ? stored.animationQuality
+        : DEFAULT_SETTINGS.animationQuality;
+
     return {
       ...DEFAULT_SETTINGS,
       ...stored,
+      animationQuality,
+      savedWifiPasswords,
       slideshowPools: {
         ...DEFAULT_SLIDESHOW_POOLS,
         ...(stored.slideshowPools ?? {}),
@@ -512,6 +538,21 @@ export default function App() {
           : '',
     };
   });
+
+  const animationQuality: AnimationQuality = settings.animationQuality ?? 'smooth';
+  const useLiteMode =
+    animationQuality === 'basic' ||
+    (isNativeAndroid && animationQuality !== 'polished');
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('tv-anim-basic', animationQuality === 'basic');
+    root.classList.toggle('tv-perf', useLiteMode);
+    return () => {
+      root.classList.remove('tv-anim-basic');
+      root.classList.remove('tv-perf');
+    };
+  }, [animationQuality, useLiteMode]);
 
   useEffect(() => {
     document.documentElement.dataset.auraIntensity = settings.ferrofluidIntensity;
@@ -710,20 +751,46 @@ export default function App() {
     }
   }, [isNativeAndroid]);
 
+  const refreshNativeWifi = useCallback(async () => {
+    if (!isNativeAndroid || wifiRefreshInFlightRef.current) return;
+    wifiRefreshInFlightRef.current = true;
+    setWifiLoading(true);
+    try {
+      const snapshot = await getNativeWifiStatus();
+      if (snapshot) {
+        setNativeWifiStatus(snapshot);
+        const activeSsid = snapshot.connected
+          ? snapshot.network?.ssid
+          : snapshot.strongestAvailable?.ssid;
+        setSettings((s) => ({
+          ...s,
+          wifiEnabled: snapshot.wifiEnabled,
+          ...(activeSsid ? { wifiNetwork: activeSsid } : {}),
+        }));
+      }
+    } finally {
+      wifiRefreshInFlightRef.current = false;
+      setWifiLoading(false);
+    }
+  }, [isNativeAndroid]);
+
   useEffect(() => {
     if (!isNativeAndroid || screen !== 'quick-settings') return;
     void refreshNativeBluetooth();
     void refreshNativeTvInputs();
+    void refreshNativeWifi();
 
     const onResume = () => {
       if (document.visibilityState === 'visible') {
         void refreshNativeBluetooth();
         void refreshNativeTvInputs();
+        void refreshNativeWifi();
       }
     };
     const onFocus = () => {
       void refreshNativeBluetooth();
       void refreshNativeTvInputs();
+      void refreshNativeWifi();
     };
     document.addEventListener('visibilitychange', onResume);
     window.addEventListener('focus', onFocus);
@@ -731,7 +798,13 @@ export default function App() {
       document.removeEventListener('visibilitychange', onResume);
       window.removeEventListener('focus', onFocus);
     };
-  }, [isNativeAndroid, screen, refreshNativeBluetooth, refreshNativeTvInputs]);
+  }, [
+    isNativeAndroid,
+    screen,
+    refreshNativeBluetooth,
+    refreshNativeTvInputs,
+    refreshNativeWifi,
+  ]);
 
   // Persist apps (web preview) & package order (Android TV), settings, wallpaper preferences
   useEffect(() => {
@@ -1217,6 +1290,70 @@ export default function App() {
     await refreshNativeBluetooth();
   }, [refreshNativeBluetooth]);
 
+  const handleOpenWifiSettings = useCallback(async () => {
+    const res = await openAndroidWifiSettings();
+    if (!res.launched) {
+      if (res.reason === 'web-preview') {
+        if (!settings.wifiEnabled) {
+          setSettings((s) => ({ ...s, wifiEnabled: true }));
+        }
+        showStatusToast(
+          'Android TV Wi-Fi Settings',
+          'Opens Settings.ACTION_WIFI_SETTINGS on TV to connect to a network'
+        );
+      } else {
+        showStatusToast(
+          'Wi-Fi Settings Unavailable',
+          'Could not open Android TV Wi-Fi settings'
+        );
+      }
+    }
+  }, [settings.wifiEnabled, showStatusToast]);
+
+  const handleRequestWifiPermission = useCallback(async () => {
+    await requestNativeWifiPermission();
+    await refreshNativeWifi();
+  }, [refreshNativeWifi]);
+
+  const effectiveWifiStatus = useMemo<WifiStatusSnapshot>(() => {
+    if (isNativeAndroid && nativeWifiStatus) {
+      return nativeWifiStatus;
+    }
+    if (!settings.wifiEnabled) {
+      return {
+        wifiEnabled: false,
+        connected: false,
+        permissionRequired: false,
+        network: null,
+        strongestAvailable: null,
+      };
+    }
+    if (isNativeAndroid) {
+      return {
+        wifiEnabled: true,
+        connected: false,
+        permissionRequired: false,
+        network: null,
+        strongestAvailable: null,
+      };
+    }
+    return {
+      wifiEnabled: true,
+      connected: true,
+      permissionRequired: false,
+      network: {
+        ssid: settings.wifiNetwork || 'LivingRoom_5GHz',
+        signalLabel: 'Excellent',
+        rssiDbm: -48,
+        secured: true,
+        securityType: 'WPA',
+        frequencyMhz: 5180,
+        ipAddress: '192.168.1.42',
+      },
+      strongestAvailable: null,
+    };
+  }, [isNativeAndroid, nativeWifiStatus, settings.wifiEnabled, settings.wifiNetwork]);
+
   const handleOpenInputSettings = useCallback(async () => {
     const res = await openAndroidInputSettings();
     if (!res.launched) {
@@ -1428,7 +1565,10 @@ export default function App() {
         if (modal.type === 'app-info' && systemAppInfoRef.current?.moveFocus(dir)) {
           return;
         }
-        moveDialogFocus(dir, isNativeAndroid);
+        if (modal.type === 'wifi-qr' && wifiQrRef.current?.moveFocus(dir)) {
+          return;
+        }
+        moveDialogFocus(dir, useLiteMode);
         return;
       }
 
@@ -1681,7 +1821,7 @@ export default function App() {
       handleSwapOrMoveApp,
       handleNextWallpaper,
       handlePrevWallpaper,
-      isNativeAndroid,
+      useLiteMode,
     ]
   );
 
@@ -1697,6 +1837,9 @@ export default function App() {
         return;
       }
       if (modal.type === 'app-info' && systemAppInfoRef.current?.activateFocused()) {
+        return;
+      }
+      if (modal.type === 'wifi-qr' && wifiQrRef.current?.activateFocused()) {
         return;
       }
       const dialog = getActiveDialog();
@@ -2276,7 +2419,8 @@ export default function App() {
         nextWallpaper={nextWallpaper}
         scrimOpacity={settings.scrimOpacity}
         isAmbient={screen === 'ambient'}
-        fastTransition={isNativeAndroid}
+        animationQuality={animationQuality}
+        fastTransition={useLiteMode}
         onImageError={handleBackdropImageError}
       />
 
@@ -2332,9 +2476,10 @@ export default function App() {
                   activeKey={activeHomeKey}
                   getElementByKey={getDockTileEl}
                   intensity={settings.ferrofluidIntensity}
+                  animationQuality={animationQuality}
                   borderRadius={12}
                   variant="tile"
-                  liteMode={isNativeAndroid}
+                  liteMode={useLiteMode}
                 />
               )}
 
@@ -2420,7 +2565,8 @@ export default function App() {
             timeText={timeText}
             weather={weather}
             ferrofluidIntensity={settings.ferrofluidIntensity}
-            liteMode={isNativeAndroid}
+            animationQuality={animationQuality}
+            liteMode={useLiteMode}
             onFocusIndex={setDrawerFocusIndex}
             onSelectApp={(app, idx) => {
               if (movingAppId) {
@@ -2473,6 +2619,13 @@ export default function App() {
         onToggleBluetoothDevice={(device) => void handleToggleBluetoothDevice(device)}
         onOpenBluetoothSettings={() => void handleOpenBluetoothSettings()}
         onRequestBluetoothPermission={() => void handleRequestBluetoothPermission()}
+        wifiStatus={effectiveWifiStatus}
+        wifiLoading={wifiLoading}
+        onExpandWifi={() => void refreshNativeWifi()}
+        onRefreshWifi={() => void refreshNativeWifi()}
+        onRequestWifiPermission={() => void handleRequestWifiPermission()}
+        onConnectWifi={() => void handleOpenWifiSettings()}
+        onOpenWifiQrModal={() => setModal({ type: 'wifi-qr' })}
         onUpdateSettings={(patch) => {
           if (patch.showTouchRemote) setTouchRemoteSuppressed(false);
           setSettings((s) => ({ ...s, ...patch }));
@@ -2487,7 +2640,7 @@ export default function App() {
         onOpenAlbumPicker={() => setModal({ type: 'album-picker' })}
         onNextWallpaper={handleNextWallpaper}
         onClose={() => setScreen('default')}
-        liteMode={isNativeAndroid}
+        liteMode={useLiteMode}
       />
 
       {/* SCREEN 5: WEATHER SLIDE-OUT DRAWER ("Dpad right past last app") */}
@@ -2795,6 +2948,45 @@ export default function App() {
       {modal?.type === 'qr-detail' && (
         <QrDetailModal
           wallpaper={activeWallpaper}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal?.type === 'wifi-qr' && (
+        <WifiShareQrModal
+          ref={wifiQrRef}
+          detectedSsid={
+            (effectiveWifiStatus.connected
+              ? effectiveWifiStatus.network?.ssid
+              : effectiveWifiStatus.strongestAvailable?.ssid) ||
+            settings.wifiNetwork ||
+            ''
+          }
+          detectedSecurity={
+            (effectiveWifiStatus.connected
+              ? effectiveWifiStatus.network?.securityType
+              : effectiveWifiStatus.strongestAvailable?.securityType) || 'WPA'
+          }
+          connected={effectiveWifiStatus.connected}
+          ipAddress={effectiveWifiStatus.network?.ipAddress}
+          savedPasswords={settings.savedWifiPasswords}
+          isNativeAndroid={isNativeAndroid}
+          onSavePassword={(ssid, password) =>
+            setSettings((s) => ({
+              ...s,
+              savedWifiPasswords: {
+                ...s.savedWifiPasswords,
+                [ssid]: password,
+              },
+            }))
+          }
+          onClearPassword={(ssid) =>
+            setSettings((s) => {
+              const next = { ...s.savedWifiPasswords };
+              delete next[ssid];
+              return { ...s, savedWifiPasswords: next };
+            })
+          }
           onClose={() => setModal(null)}
         />
       )}

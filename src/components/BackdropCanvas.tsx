@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { WallpaperItem } from '../types/launcher';
+import { AnimationQuality, WallpaperItem } from '../types/launcher';
 
 interface BackdropCanvasProps {
   wallpaper: WallpaperItem;
   nextWallpaper?: WallpaperItem | null;
   scrimOpacity: number;
   isAmbient: boolean;
+  animationQuality?: AnimationQuality;
   fastTransition?: boolean;
   onImageError: (wallpaperId: string) => void;
 }
@@ -15,9 +16,13 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
   nextWallpaper = null,
   scrimOpacity,
   isAmbient,
+  animationQuality,
   fastTransition = false,
   onImageError,
 }) => {
+  const effectiveQuality: AnimationQuality =
+    animationQuality ?? (fastTransition ? 'smooth' : 'polished');
+
   const [baseWallpaper, setBaseWallpaper] = useState<WallpaperItem>(wallpaper);
   const [incomingWallpaper, setIncomingWallpaper] = useState<WallpaperItem | null>(null);
   const [incomingVisible, setIncomingVisible] = useState(false);
@@ -69,8 +74,17 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
 
     const revealIncoming = () => {
       if (cancelled) return;
+      if (effectiveQuality === 'basic') {
+        setBaseWallpaper(wallpaper);
+        setIncomingWallpaper(null);
+        setIncomingVisible(false);
+        return;
+      }
+
       setIncomingWallpaper(wallpaper);
       setIncomingVisible(false);
+
+      const settleDelayMs = effectiveQuality === 'smooth' ? 460 : 1020;
 
       raf1 = requestAnimationFrame(() => {
         raf2 = requestAnimationFrame(() => {
@@ -81,7 +95,7 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
             setBaseWallpaper(wallpaper);
             setIncomingWallpaper(null);
             setIncomingVisible(false);
-          }, 1020);
+          }, settleDelayMs);
         });
       });
     };
@@ -113,7 +127,7 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
         settleTimerRef.current = null;
       }
     };
-  }, [wallpaper]);
+  }, [wallpaper, effectiveQuality]);
 
   // Lazy preload strictly the next wallpaper once the current backdrop is settled
   useEffect(() => {
@@ -144,6 +158,12 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
     };
   }, [nextWallpaper, wallpaper.id, incomingWallpaper]);
 
+  const incomingCrop = incomingWallpaper?.cropScale ?? 1;
+  const incomingScale =
+    effectiveQuality === 'polished' && !incomingVisible
+      ? incomingCrop * 1.024
+      : incomingCrop;
+
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[#07080A]">
       {/* Outgoing / Base Wallpaper Layer (remains at 100% underneath during crossfade) */}
@@ -170,20 +190,28 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
           referrerPolicy="no-referrer"
           style={{
             opacity: incomingVisible ? 1 : 0,
-            transform: incomingWallpaper.cropScale
-              ? `scale(${incomingWallpaper.cropScale})`
-              : undefined,
-            transition: fastTransition
-              ? 'opacity 420ms ease-out'
-              : 'opacity 950ms cubic-bezier(0.22, 1, 0.36, 1)',
+            transform:
+              incomingScale !== 1 ? `scale(${incomingScale})` : undefined,
+            transition:
+              effectiveQuality === 'basic'
+                ? 'none'
+                : effectiveQuality === 'smooth'
+                ? 'opacity 420ms ease-out'
+                : 'opacity 950ms cubic-bezier(0.22, 1, 0.36, 1), transform 1100ms cubic-bezier(0.16, 1, 0.36, 1)',
           }}
-          className="absolute inset-0 h-full w-full object-cover will-change-[opacity]"
+          className="absolute inset-0 h-full w-full object-cover will-change-[opacity,transform]"
         />
       )}
 
       {/* Measured Scrim for WCAG AA Contrast on Clock, Weather & Dock */}
       <div
-        className="absolute inset-0 transition-opacity duration-700"
+        className={`absolute inset-0 ${
+          effectiveQuality === 'basic'
+            ? ''
+            : effectiveQuality === 'smooth'
+            ? 'transition-opacity duration-300'
+            : 'transition-opacity duration-700'
+        }`}
         style={{
           opacity: isAmbient ? 0.22 : scrimOpacity,
           background:

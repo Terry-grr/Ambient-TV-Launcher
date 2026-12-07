@@ -15,21 +15,36 @@ import {
   Image as ImageIcon,
   Monitor,
   Plus,
+  QrCode,
   Radio,
+  RefreshCw,
   Settings,
   SlidersHorizontal,
   Wifi,
   X,
 } from 'lucide-react';
-import { WIFI_NETWORKS } from '../data/defaults';
 import {
+  AnimationQuality,
   BluetoothDevice,
   FerrofluidIntensity,
   LauncherSettings,
   TvInputDevice,
   WeatherState,
+  WifiStatusSnapshot,
 } from '../types/launcher';
 import { FerrofluidAura } from './FerrofluidAura';
+
+const ANIMATION_QUALITY_STEPS: ReadonlyArray<AnimationQuality> = [
+  'basic',
+  'smooth',
+  'polished',
+];
+
+const ANIMATION_QUALITY_LABELS: Record<AnimationQuality, string> = {
+  basic: 'Basic',
+  smooth: 'Smooth',
+  polished: 'Polished',
+};
 
 export interface QuickSettingsHandle {
   moveFocus: (dir: 'up' | 'down' | 'left' | 'right') => boolean;
@@ -56,6 +71,13 @@ interface QuickSettingsDrawerProps {
   onToggleBluetoothDevice: (device: BluetoothDevice) => void;
   onOpenBluetoothSettings: () => void;
   onRequestBluetoothPermission?: () => void;
+  wifiStatus: WifiStatusSnapshot;
+  wifiLoading?: boolean;
+  onExpandWifi?: () => void;
+  onRefreshWifi?: () => void;
+  onRequestWifiPermission?: () => void;
+  onConnectWifi: () => void;
+  onOpenWifiQrModal: () => void;
   onUpdateSettings: (patch: Partial<LauncherSettings>) => void;
   onToggleWeather: () => void;
   onOpenFullSettings: (tab?: 'display' | 'weather' | 'albums' | 'apps' | 'github') => void;
@@ -108,6 +130,13 @@ export const QuickSettingsDrawer = forwardRef<
       onToggleBluetoothDevice,
       onOpenBluetoothSettings,
       onRequestBluetoothPermission,
+      wifiStatus,
+      wifiLoading = false,
+      onExpandWifi,
+      onRefreshWifi,
+      onRequestWifiPermission,
+      onConnectWifi,
+      onOpenWifiQrModal,
       onUpdateSettings,
       onToggleWeather,
       onOpenFullSettings,
@@ -122,12 +151,18 @@ export const QuickSettingsDrawer = forwardRef<
     const asideRef = useRef<HTMLElement | null>(null);
     const listRef = useRef<HTMLDivElement | null>(null);
     const rowRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+    const lastKeyboardNavRef = useRef<number>(0);
     const [expandedPanel, setExpandedPanel] = useState<
       'inputs' | 'wifi' | 'bluetooth' | 'display' | null
     >(null);
     const [focusedControlId, setFocusedControlId] = useState<string>('qs-main');
     const focusedControlIdRef = useRef<string>('qs-main');
     focusedControlIdRef.current = focusedControlId;
+
+    const animQuality: AnimationQuality =
+      settings.animationQuality ?? (liteMode ? 'smooth' : 'polished');
+    const instantScroll =
+      animQuality === 'basic' || (liteMode && animQuality !== 'polished');
 
     const syncFocusToElement = useCallback(
       (el: HTMLElement | null, scroll = true) => {
@@ -143,18 +178,18 @@ export const QuickSettingsDrawer = forwardRef<
           if (id === 'qs-close' || id === 'qs-main') {
             listRef.current?.scrollTo({
               top: 0,
-              behavior: liteMode ? 'auto' : 'smooth',
+              behavior: instantScroll ? 'auto' : 'smooth',
             });
           } else {
             el.scrollIntoView({
               block: 'nearest',
               inline: 'nearest',
-              behavior: liteMode ? 'auto' : 'smooth',
+              behavior: instantScroll ? 'auto' : 'smooth',
             });
           }
         }
       },
-      [liteMode, onFocusIndex]
+      [instantScroll, onFocusIndex]
     );
 
     const getOrderedItems = useCallback((): HTMLElement[] => {
@@ -211,6 +246,7 @@ export const QuickSettingsDrawer = forwardRef<
       ref,
       () => ({
         moveFocus: (dir) => {
+          lastKeyboardNavRef.current = performance.now();
           const items = getOrderedItems();
           if (items.length === 0) return false;
 
@@ -244,7 +280,37 @@ export const QuickSettingsDrawer = forwardRef<
             return true;
           }
 
+          const currentId = currentEl.getAttribute('data-qs-id');
           if (currentEl instanceof HTMLInputElement && currentEl.type === 'range') {
+            if (currentId === 'qs-disp-anim') {
+              const curStep = Math.max(
+                0,
+                ANIMATION_QUALITY_STEPS.indexOf(
+                  settings.animationQuality ?? 'smooth'
+                )
+              );
+              const nextStep =
+                dir === 'left'
+                  ? Math.max(0, curStep - 1)
+                  : Math.min(2, curStep + 1);
+              if (nextStep !== curStep) {
+                onUpdateSettings({
+                  animationQuality: ANIMATION_QUALITY_STEPS[nextStep],
+                });
+              }
+              return true;
+            }
+            if (currentId === 'qs-disp-scrim') {
+              const curPct = Math.round(settings.scrimOpacity * 100);
+              const nextPct =
+                dir === 'left'
+                  ? Math.max(30, curPct - 5)
+                  : Math.min(85, curPct + 5);
+              if (nextPct !== curPct) {
+                onUpdateSettings({ scrimOpacity: nextPct / 100 });
+              }
+              return true;
+            }
             const min = Number(currentEl.min || '0');
             const max = Number(currentEl.max || '100');
             const step = Math.max(1, Number(currentEl.step || '5'));
@@ -265,7 +331,6 @@ export const QuickSettingsDrawer = forwardRef<
             return true;
           }
 
-          const currentId = currentEl.getAttribute('data-qs-id');
           if (dir === 'right' && currentId === 'qs-next-wallpaper') {
             const fullBtn = items.find(
               (el) => el.getAttribute('data-qs-id') === 'qs-full-settings'
@@ -305,7 +370,13 @@ export const QuickSettingsDrawer = forwardRef<
           }
         },
       }),
-      [getOrderedItems, syncFocusToElement]
+      [
+        getOrderedItems,
+        syncFocusToElement,
+        settings.animationQuality,
+        settings.scrimOpacity,
+        onUpdateSettings,
+      ]
     );
 
     const getRowEl = useCallback((key: string) => rowRefs.current[key] ?? null, []);
@@ -317,6 +388,16 @@ export const QuickSettingsDrawer = forwardRef<
     };
 
     const connectedBtCount = settings.bluetoothDevices.filter((d) => d.connected).length;
+    const displayedWifi = wifiStatus.connected
+      ? wifiStatus.network
+      : wifiStatus.strongestAvailable;
+    const wifiRowSub = !wifiStatus.wifiEnabled
+      ? 'Off'
+      : wifiStatus.connected && wifiStatus.network
+      ? `Connected · ${wifiStatus.network.ssid}`
+      : wifiStatus.strongestAvailable
+      ? `Strongest: ${wifiStatus.strongestAvailable.ssid}`
+      : 'Not connected';
 
     const rows = [
       {
@@ -347,9 +428,17 @@ export const QuickSettingsDrawer = forwardRef<
       {
         id: 'qs-wifi',
         label: 'Wi-Fi Settings',
-        sub: settings.wifiEnabled ? settings.wifiNetwork : 'Off',
+        sub: wifiRowSub,
         icon: Wifi,
-        action: () => setExpandedPanel((p) => (p === 'wifi' ? null : 'wifi')),
+        action: () => {
+          setExpandedPanel((p) => {
+            const next = p === 'wifi' ? null : 'wifi';
+            if (next === 'wifi') {
+              onExpandWifi?.();
+            }
+            return next;
+          });
+        },
       },
       {
         id: 'qs-bluetooth',
@@ -391,7 +480,7 @@ export const QuickSettingsDrawer = forwardRef<
       {
         id: 'qs-display',
         label: 'Display Toggles',
-        sub: `${settings.clockFormat.toUpperCase()} · Aura ${settings.ferrofluidIntensity}`,
+        sub: `${settings.clockFormat.toUpperCase()} · ${ANIMATION_QUALITY_LABELS[animQuality]} anim`,
         icon: SlidersHorizontal,
         action: () => setExpandedPanel((p) => (p === 'display' ? null : 'display')),
       },
@@ -470,6 +559,7 @@ export const QuickSettingsDrawer = forwardRef<
               activeKey={focusedIndex !== null ? rows[focusedIndex]?.id ?? null : null}
               getElementByKey={getRowEl}
               intensity={settings.ferrofluidIntensity}
+              animationQuality={animQuality}
               borderRadius={10}
               variant="row"
               liteMode={liteMode}
@@ -488,7 +578,11 @@ export const QuickSettingsDrawer = forwardRef<
                     }}
                     type="button"
                     data-qs-id={row.id}
-                    onMouseEnter={() => handleControlFocus(row.id, idx)}
+                    onMouseEnter={() => {
+                      if (performance.now() - lastKeyboardNavRef.current > 400) {
+                        handleControlFocus(row.id, idx);
+                      }
+                    }}
                     onFocus={() => handleControlFocus(row.id, idx)}
                     onClick={() => {
                       handleControlFocus(row.id, idx);
@@ -615,55 +709,156 @@ export const QuickSettingsDrawer = forwardRef<
                     </div>
                   )}
 
-                  {/* Wi-Fi Panel */}
+                  {/* Wi-Fi Panel: Connected or Strongest Network + Connect Button + Local Share QR */}
                   {row.id === 'qs-wifi' && expandedPanel === 'wifi' && (
-                    <div className="mt-1 mb-1.5 space-y-1 rounded-xl border border-white/10 bg-black/35 p-2">
+                    <div className="mt-1 mb-1.5 space-y-1.5 rounded-xl border border-white/10 bg-black/35 p-2">
                       <button
                         type="button"
                         data-qs-id="qs-wifi-toggle"
                         onFocus={() => handleControlFocus('qs-wifi-toggle', null)}
                         onClick={() => {
                           handleControlFocus('qs-wifi-toggle', null);
-                          onUpdateSettings({ wifiEnabled: !settings.wifiEnabled });
+                          if (isNativeAndroid) {
+                            onRefreshWifi?.();
+                          } else {
+                            onUpdateSettings({ wifiEnabled: !settings.wifiEnabled });
+                          }
                         }}
                         className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium text-white focus:outline-none ${
                           focusedControlId === 'qs-wifi-toggle'
                             ? 'border-white bg-white/20'
-                            : 'border-transparent bg-white/8'
+                            : 'border-transparent bg-white/8 hover:bg-white/12'
                         }`}
                       >
-                        <span>Wi-Fi Radio</span>
-                        <span className="shrink-0">{settings.wifiEnabled ? 'On' : 'Off'}</span>
+                        <span className="flex items-center gap-2">
+                          {isNativeAndroid && (
+                            <RefreshCw
+                              size={13}
+                              className={wifiLoading ? 'animate-spin' : ''}
+                            />
+                          )}
+                          <span>{isNativeAndroid ? 'Wi-Fi Status' : 'Wi-Fi Radio'}</span>
+                        </span>
+                        <span className="shrink-0 font-semibold">
+                          {isNativeAndroid
+                            ? wifiLoading
+                              ? 'Scanning…'
+                              : wifiStatus.wifiEnabled
+                              ? 'On · Refresh'
+                              : 'Off · Refresh'
+                            : settings.wifiEnabled
+                            ? 'On'
+                            : 'Off'}
+                        </span>
                       </button>
-                      {settings.wifiEnabled &&
-                        WIFI_NETWORKS.map((net, i) => {
-                          const subId = `qs-wifi-${i}`;
-                          const subFocused = focusedControlId === subId;
-                          return (
-                            <button
-                              key={net.ssid}
-                              type="button"
-                              data-qs-id={subId}
-                              onFocus={() => handleControlFocus(subId, null)}
-                              onClick={() => {
-                                handleControlFocus(subId, null);
-                                onUpdateSettings({ wifiNetwork: net.ssid });
-                              }}
-                              className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs transition-colors focus:outline-none ${
-                                subFocused
-                                  ? 'border-white bg-white/20 text-white'
-                                  : settings.wifiNetwork === net.ssid
-                                  ? 'border-transparent bg-white/15 text-white'
-                                  : 'border-transparent text-white/75 hover:bg-white/8'
-                              }`}
-                            >
-                              <span className="min-w-0 truncate">{net.ssid}</span>
-                              <span className="shrink-0 text-[11px] text-white/55">
-                                {net.signal}
-                              </span>
-                            </button>
-                          );
-                        })}
+
+                      {isNativeAndroid &&
+                        wifiStatus.permissionRequired &&
+                        onRequestWifiPermission && (
+                          <button
+                            type="button"
+                            data-qs-id="qs-wifi-perm"
+                            onFocus={() => handleControlFocus('qs-wifi-perm', null)}
+                            onClick={() => {
+                              handleControlFocus('qs-wifi-perm', null);
+                              onRequestWifiPermission();
+                            }}
+                            className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-xs text-amber-200 focus:outline-none ${
+                              focusedControlId === 'qs-wifi-perm'
+                                ? 'border-white bg-amber-500/25'
+                                : 'border-amber-300/35 bg-amber-500/12 hover:bg-amber-500/20'
+                            }`}
+                          >
+                            <span>Allow Location for Wi-Fi Name</span>
+                            <span className="shrink-0 text-[11px] font-semibold">
+                              Grant
+                            </span>
+                          </button>
+                        )}
+
+                      <div className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="min-w-0 truncate font-medium text-white">
+                            {!wifiStatus.wifiEnabled
+                              ? 'Wi-Fi is turned off'
+                              : displayedWifi
+                              ? displayedWifi.ssid
+                              : wifiLoading
+                              ? 'Checking Wi-Fi network…'
+                              : 'No Wi-Fi network detected'}
+                          </span>
+                          {wifiStatus.wifiEnabled && displayedWifi && (
+                            <span className="shrink-0 text-[11px] font-medium text-white/75">
+                              {displayedWifi.signalLabel}
+                            </span>
+                          )}
+                        </div>
+                        {wifiStatus.wifiEnabled && (
+                          <p className="mt-0.5 truncate text-[11px] text-white/55 tabular-nums">
+                            {wifiStatus.connected && wifiStatus.network
+                              ? [
+                                  'Connected',
+                                  wifiStatus.network.frequencyMhz
+                                    ? wifiStatus.network.frequencyMhz >= 4900
+                                      ? '5 GHz'
+                                      : '2.4 GHz'
+                                    : null,
+                                  wifiStatus.network.ipAddress || null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')
+                              : displayedWifi
+                              ? [
+                                  'Strongest available',
+                                  displayedWifi.secured
+                                    ? displayedWifi.securityType
+                                    : 'Open',
+                                  typeof displayedWifi.rssiDbm === 'number'
+                                    ? `${displayedWifi.rssiDbm} dBm`
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')
+                              : 'Connect in Android TV Wi-Fi settings'}
+                          </p>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        data-qs-id="qs-wifi-connect"
+                        onFocus={() => handleControlFocus('qs-wifi-connect', null)}
+                        onClick={() => {
+                          handleControlFocus('qs-wifi-connect', null);
+                          onConnectWifi();
+                        }}
+                        className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium text-white transition-colors focus:outline-none ${
+                          focusedControlId === 'qs-wifi-connect'
+                            ? 'border-white bg-white/20'
+                            : 'border-white/15 bg-white/10 hover:bg-white/15'
+                        }`}
+                      >
+                        <span>Connect to Wi-Fi</span>
+                        <ExternalLink size={14} className="shrink-0 text-white/75" />
+                      </button>
+
+                      <button
+                        type="button"
+                        data-qs-id="qs-wifi-qr"
+                        onFocus={() => handleControlFocus('qs-wifi-qr', null)}
+                        onClick={() => {
+                          handleControlFocus('qs-wifi-qr', null);
+                          onOpenWifiQrModal();
+                        }}
+                        className={`flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium text-white transition-colors focus:outline-none ${
+                          focusedControlId === 'qs-wifi-qr'
+                            ? 'border-white bg-white/20'
+                            : 'border-white/15 bg-white/8 hover:bg-white/15'
+                        }`}
+                      >
+                        <QrCode size={14} />
+                        <span>Share Network QR Code</span>
+                      </button>
                     </div>
                   )}
 
@@ -903,6 +1098,52 @@ export const QuickSettingsDrawer = forwardRef<
                           {settings.showTouchRemote ? 'Visible' : 'Hidden'}
                         </span>
                       </button>
+                      <div className="px-1 pt-1">
+                        <div className="flex items-center justify-between text-xs text-white/75">
+                          <span>Animation Quality</span>
+                          <span className="font-semibold text-white">
+                            {ANIMATION_QUALITY_LABELS[animQuality]}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          data-qs-id="qs-disp-anim"
+                          min={0}
+                          max={2}
+                          step={1}
+                          onFocus={() => handleControlFocus('qs-disp-anim', null)}
+                          value={Math.max(
+                            0,
+                            ANIMATION_QUALITY_STEPS.indexOf(animQuality)
+                          )}
+                          onChange={(e) => {
+                            const idx = Math.max(0, Math.min(2, Number(e.target.value)));
+                            onUpdateSettings({
+                              animationQuality: ANIMATION_QUALITY_STEPS[idx],
+                            });
+                          }}
+                          aria-label="Animation quality"
+                          className={`mt-1.5 h-2 w-full accent-white focus:outline-none ${
+                            focusedControlId === 'qs-disp-anim'
+                              ? 'rounded-lg ring-2 ring-white/85'
+                              : ''
+                          }`}
+                        />
+                        <div className="mt-1 flex items-center justify-between text-[10px] text-white/50">
+                          {ANIMATION_QUALITY_STEPS.map((stepKey) => (
+                            <span
+                              key={stepKey}
+                              className={
+                                animQuality === stepKey
+                                  ? 'font-semibold text-white'
+                                  : ''
+                              }
+                            >
+                              {ANIMATION_QUALITY_LABELS[stepKey]}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
                       <div className="px-1 pt-1">
                         <div className="flex items-center justify-between text-xs text-white/75">
                           <span>Backdrop Scrim</span>

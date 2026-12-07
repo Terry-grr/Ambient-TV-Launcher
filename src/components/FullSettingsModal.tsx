@@ -26,6 +26,7 @@ import {
   WEATHER_TAG_LABELS,
 } from '../data/defaults';
 import {
+  AnimationQuality,
   AppItem,
   FerrofluidIntensity,
   LauncherSettings,
@@ -107,6 +108,18 @@ function compareSemver(a: string, b: string): number {
   if (a2 !== b2) return a2 - b2;
   return a3 - b3;
 }
+
+const ANIMATION_QUALITY_STEPS: ReadonlyArray<AnimationQuality> = [
+  'basic',
+  'smooth',
+  'polished',
+];
+
+const ANIMATION_QUALITY_LABELS: Record<AnimationQuality, string> = {
+  basic: 'Basic',
+  smooth: 'Smooth',
+  polished: 'Polished',
+};
 
 export const FullSettingsModal = forwardRef<
   FullSettingsHandle,
@@ -367,6 +380,7 @@ export const FullSettingsModal = forwardRef<
         'fs-display-aura-balanced',
         'fs-display-aura-vivid',
       ]);
+      rows.push(['fs-display-anim']);
       rows.push(['fs-display-scrim']);
       rows.push(['fs-display-touch-remote']);
     } else if (tab === 'weather') {
@@ -485,6 +499,21 @@ export const FullSettingsModal = forwardRef<
         const rows = navigationRows;
         const curId = focusedIdRef.current;
 
+        if (curId === 'fs-display-anim' && (dir === 'left' || dir === 'right')) {
+          const curIdx = Math.max(
+            0,
+            ANIMATION_QUALITY_STEPS.indexOf(settings.animationQuality ?? 'smooth')
+          );
+          const nextIdx =
+            dir === 'left' ? Math.max(0, curIdx - 1) : Math.min(2, curIdx + 1);
+          if (nextIdx !== curIdx) {
+            onUpdateSettings({
+              animationQuality: ANIMATION_QUALITY_STEPS[nextIdx],
+            });
+          }
+          return true;
+        }
+
         if (curId === 'fs-display-scrim' && (dir === 'left' || dir === 'right')) {
           const curPct = Math.round(settings.scrimOpacity * 100);
           const nextPct =
@@ -566,7 +595,16 @@ export const FullSettingsModal = forwardRef<
         return true;
       },
     }),
-    [showCapQrModal, navigationRows, settings.scrimOpacity, onUpdateSettings, tab, onTabChange, setFocus]
+    [
+      showCapQrModal,
+      navigationRows,
+      settings.animationQuality,
+      settings.scrimOpacity,
+      onUpdateSettings,
+      tab,
+      onTabChange,
+      setFocus,
+    ]
   );
 
   return (
@@ -745,6 +783,53 @@ export const FullSettingsModal = forwardRef<
                       );
                     }
                   )}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="font-medium text-white">Animation Quality</span>
+                  <span className="text-xs font-semibold text-white/85">
+                    {ANIMATION_QUALITY_LABELS[settings.animationQuality ?? 'smooth']}
+                  </span>
+                </div>
+                <div className="mt-0.5 text-xs text-white/60">
+                  Basic (instant, lowest load) · Smooth (balanced) · Polished (wrapping aura & soft transitions)
+                </div>
+                <input
+                  ref={setControlRef('fs-display-anim')}
+                  type="range"
+                  min={0}
+                  max={2}
+                  step={1}
+                  data-tv-focus={focusedId === 'fs-display-anim' ? 'true' : undefined}
+                  onFocus={() => setFocus('fs-display-anim')}
+                  value={Math.max(
+                    0,
+                    ANIMATION_QUALITY_STEPS.indexOf(settings.animationQuality ?? 'smooth')
+                  )}
+                  onChange={(e) => {
+                    const idx = Math.max(0, Math.min(2, Number(e.target.value)));
+                    onUpdateSettings({
+                      animationQuality: ANIMATION_QUALITY_STEPS[idx],
+                    });
+                  }}
+                  aria-label="Animation quality"
+                  className="mt-2.5 h-2 w-full scroll-my-3 accent-white"
+                />
+                <div className="mt-1 flex items-center justify-between text-[11px] text-white/55">
+                  {ANIMATION_QUALITY_STEPS.map((stepKey) => (
+                    <span
+                      key={stepKey}
+                      className={
+                        (settings.animationQuality ?? 'smooth') === stepKey
+                          ? 'font-semibold text-white'
+                          : ''
+                      }
+                    >
+                      {ANIMATION_QUALITY_LABELS[stepKey]}
+                    </span>
+                  ))}
                 </div>
               </div>
 
