@@ -556,6 +556,7 @@ export const DEFAULT_SETTINGS: LauncherSettings = {
   ],
   showTouchRemote: false,
   customCapFeedUrl: '',
+  lockedWallpaperIds: [],
 };
 
 export const DEFAULT_TV_INPUTS: TvInputDevice[] = [

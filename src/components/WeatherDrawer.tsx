@@ -16,9 +16,14 @@ import {
   Wind,
   X,
 } from 'lucide-react';
-import { showAndroidSoftKeyboardForElement } from '../services/systemSettings';
 import { searchCitiesByName } from '../services/weatherService';
 import { ManualCityOption, WeatherState } from '../types/launcher';
+import {
+  activateTextInputEdit,
+  armTextInputBorderOnly,
+  isActivelyEditingTextElement,
+  unlockTextInputOnPointerDown,
+} from '../utils/tvTextInput';
 import { renderWeatherIcon } from './WeatherWidget';
 
 function formatCompassDirection(deg?: number): string {
@@ -243,10 +248,21 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
         behavior: 'smooth',
       });
     } else if (focus.section === 'controls') {
-      controlRefs.current[focus.index]?.scrollIntoView({
-        block: 'nearest',
-        behavior: 'smooth',
-      });
+      const targetControl = controlRefs.current[focus.index];
+      if (targetControl) {
+        if (targetControl === searchInputRef.current) {
+          if (targetControl.dataset.tvTextEditing !== 'true') {
+            armTextInputBorderOnly(targetControl);
+          }
+          if (document.activeElement !== targetControl) {
+            targetControl.focus({ preventScroll: true });
+          }
+        }
+        targetControl.scrollIntoView({
+          block: 'nearest',
+          behavior: 'smooth',
+        });
+      }
     }
   }, [isOpen, focus.section, focus.index]);
 
@@ -279,19 +295,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
       else if (currentFocus.index === 1) {
         const inputEl = searchInputRef.current;
         if (inputEl) {
-          inputEl.readOnly = false;
-          inputEl.dataset.tvTextEditing = 'true';
-          inputEl.scrollIntoView({ block: 'nearest', behavior: 'auto' });
-          inputEl.focus({ preventScroll: true });
-          try {
-            const len = inputEl.value.length;
-            inputEl.setSelectionRange(len, len);
-          } catch {
-            // Ignore selection errors
-          }
-          requestAnimationFrame(() => {
-            void showAndroidSoftKeyboardForElement(inputEl);
-          });
+          activateTextInputEdit(inputEl);
         }
       }
       else if (currentFocus.index === 2) searchSubmitRef.current?.click();
@@ -300,8 +304,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
     }
   }, [activateSignal, isOpen]);
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSearch = async () => {
     if (cityQuery.trim().length < 2) return;
     setSearching(true);
     setSearchError(null);
@@ -311,7 +314,10 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
       if (found.length === 0) {
         setSearchError('No matching cities found.');
       } else {
-        searchInputRef.current?.blur();
+        if (searchInputRef.current) {
+          armTextInputBorderOnly(searchInputRef.current);
+          searchInputRef.current.blur();
+        }
         window.setTimeout(() => {
           resultRefs.current[0]?.focus();
         }, 30);
@@ -1060,7 +1066,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSearch} className="flex gap-2">
+            <div role="search" className="flex gap-2">
               <input
                 ref={(el) => {
                   searchInputRef.current = el;
@@ -1068,15 +1074,35 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
                 }}
                 type="text"
                 value={cityQuery}
+                onPointerDown={(e) => {
+                  unlockTextInputOnPointerDown(e.currentTarget);
+                }}
+                onClick={(e) => {
+                  activateTextInputEdit(e.currentTarget, { fromPointer: true });
+                }}
                 onFocus={(e) => {
-                  e.currentTarget.dataset.tvTextEditing = 'true';
+                  if (e.currentTarget.dataset.tvTextEditing !== 'true') {
+                    armTextInputBorderOnly(e.currentTarget);
+                  }
                   onFocusChange({ section: 'controls', index: 1 });
                 }}
                 onBlur={(e) => {
-                  delete e.currentTarget.dataset.tvTextEditing;
+                  if (e.currentTarget.dataset.tvActivating !== 'true') {
+                    armTextInputBorderOnly(e.currentTarget);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === 'Enter' &&
+                    isActivelyEditingTextElement(e.currentTarget)
+                  ) {
+                    e.preventDefault();
+                    void handleSearch();
+                  }
                 }}
                 onChange={(e) => setCityQuery(e.target.value)}
                 placeholder="Search manual fallback city…"
+                aria-label="Search manual fallback city"
                 className={`min-h-[44px] flex-1 rounded-xl border bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:outline-none sm:text-sm ${
                   focus.section === 'controls' && focus.index === 1
                     ? 'border-white'
@@ -1088,10 +1114,14 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
                   searchSubmitRef.current = el;
                   controlRefs.current[2] = el;
                 }}
-                type="submit"
+                type="button"
                 disabled={searching}
                 onMouseEnter={() => onFocusChange({ section: 'controls', index: 2 })}
                 onFocus={() => onFocusChange({ section: 'controls', index: 2 })}
+                onClick={() => {
+                  onFocusChange({ section: 'controls', index: 2 });
+                  void handleSearch();
+                }}
                 aria-label="Search city"
                 className={`flex min-h-[44px] min-w-[46px] items-center justify-center rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90 focus-visible:outline-none sm:text-sm ${
                   focus.section === 'controls' && focus.index === 2
@@ -1101,7 +1131,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
               >
                 <Search size={16} />
               </button>
-            </form>
+            </div>
 
             {searchError && <p className="text-xs text-amber-300 sm:text-sm">{searchError}</p>}
 

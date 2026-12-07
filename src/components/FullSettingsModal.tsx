@@ -43,6 +43,7 @@ import {
   openNativeInstallPermissionSettings,
 } from '../services/nativeApps';
 import { getEffectiveWeatherTags } from '../services/wallpaperCatalogService';
+import { armTextInputBorderOnly, isTextInputElement } from '../utils/tvTextInput';
 import { testCustomCapFeed } from '../services/weatherService';
 import {
   isSafeGithubReleaseAssetUrl,
@@ -113,12 +114,14 @@ const ANIMATION_QUALITY_STEPS: ReadonlyArray<AnimationQuality> = [
   'basic',
   'smooth',
   'polished',
+  'fluid',
 ];
 
 const ANIMATION_QUALITY_LABELS: Record<AnimationQuality, string> = {
   basic: 'Basic',
   smooth: 'Smooth',
   polished: 'Polished',
+  fluid: 'Fluid',
 };
 
 export const FullSettingsModal = forwardRef<
@@ -469,8 +472,8 @@ export const FullSettingsModal = forwardRef<
     const raf = window.requestAnimationFrame(() => {
       const el = controlRefs.current[targetId];
       if (!el) return;
-      if (el instanceof HTMLInputElement && el.type !== 'range' && el.dataset.tvTextEditing !== 'true') {
-        el.readOnly = true;
+      if (isTextInputElement(el) && el.dataset.tvTextEditing !== 'true') {
+        armTextInputBorderOnly(el);
       }
       if (document.activeElement !== el) {
         el.focus({ preventScroll: true });
@@ -505,7 +508,9 @@ export const FullSettingsModal = forwardRef<
             ANIMATION_QUALITY_STEPS.indexOf(settings.animationQuality ?? 'smooth')
           );
           const nextIdx =
-            dir === 'left' ? Math.max(0, curIdx - 1) : Math.min(2, curIdx + 1);
+            dir === 'left'
+              ? Math.max(0, curIdx - 1)
+              : Math.min(ANIMATION_QUALITY_STEPS.length - 1, curIdx + 1);
           if (nextIdx !== curIdx) {
             onUpdateSettings({
               animationQuality: ANIMATION_QUALITY_STEPS[nextIdx],
@@ -794,13 +799,13 @@ export const FullSettingsModal = forwardRef<
                   </span>
                 </div>
                 <div className="mt-0.5 text-xs text-white/60">
-                  Basic (instant, lowest load) · Smooth (balanced) · Polished (wrapping aura & soft transitions)
+                  Basic (instant) · Smooth (balanced) · Polished (wrapping aura) · Fluid (viscous droplet transfer)
                 </div>
                 <input
                   ref={setControlRef('fs-display-anim')}
                   type="range"
                   min={0}
-                  max={2}
+                  max={ANIMATION_QUALITY_STEPS.length - 1}
                   step={1}
                   data-tv-focus={focusedId === 'fs-display-anim' ? 'true' : undefined}
                   onFocus={() => setFocus('fs-display-anim')}
@@ -809,7 +814,13 @@ export const FullSettingsModal = forwardRef<
                     ANIMATION_QUALITY_STEPS.indexOf(settings.animationQuality ?? 'smooth')
                   )}
                   onChange={(e) => {
-                    const idx = Math.max(0, Math.min(2, Number(e.target.value)));
+                    const idx = Math.max(
+                      0,
+                      Math.min(
+                        ANIMATION_QUALITY_STEPS.length - 1,
+                        Number(e.target.value)
+                      )
+                    );
                     onUpdateSettings({
                       animationQuality: ANIMATION_QUALITY_STEPS[idx],
                     });

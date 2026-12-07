@@ -160,10 +160,11 @@ if (mainActivityPattern.test(manifest)) {
       updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:clearTaskOnLaunch', 'true');
       updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:resumeWhilePausing', 'true');
       updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:excludeFromRecents', 'true');
+      updatedOpenTag = ensureActivityAttr(updatedOpenTag, 'android:windowSoftInputMode', 'adjustPan');
       updatedOpenTag = ensureActivityAttr(
         updatedOpenTag,
         'android:configChanges',
-        'orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density'
+        'orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density|touchscreen|fontScale|layoutDirection'
       );
 
       const cleanedBody = activityBody
@@ -1258,54 +1259,27 @@ public class TvSystemSettingsPlugin extends Plugin {
             call.resolve();
             return;
         }
-        final Double rawX = call.getDouble("xRatio");
-        final Double rawY = call.getDouble("yRatio");
         final View webView = getBridge().getWebView();
         webView.post(() -> {
             try {
-                webView.setFocusableInTouchMode(true);
-                webView.requestFocus();
+                if (!webView.hasFocus()) {
+                    webView.setFocusableInTouchMode(true);
+                    webView.requestFocus();
+                }
 
-                if (
-                    rawX != null &&
-                    rawY != null &&
-                    rawX >= 0.0 &&
-                    rawX <= 1.0 &&
-                    rawY >= 0.0 &&
-                    rawY <= 1.0 &&
-                    webView.getWidth() > 0 &&
-                    webView.getHeight() > 0
-                ) {
-                    float tapX = Math.max(1f, Math.min(webView.getWidth() - 2f, (float) (rawX * webView.getWidth())));
-                    float tapY = Math.max(1f, Math.min(webView.getHeight() - 2f, (float) (rawY * webView.getHeight())));
-                    long downTime = SystemClock.uptimeMillis();
-                    MotionEvent down = MotionEvent.obtain(
-                        downTime,
-                        downTime,
-                        MotionEvent.ACTION_DOWN,
-                        tapX,
-                        tapY,
-                        0
-                    );
-                    down.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-                    MotionEvent up = MotionEvent.obtain(
-                        downTime,
-                        downTime + 25,
-                        MotionEvent.ACTION_UP,
-                        tapX,
-                        tapY,
-                        0
-                    );
-                    up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-                    webView.dispatchTouchEvent(down);
-                    webView.dispatchTouchEvent(up);
-                    down.recycle();
-                    up.recycle();
-                } else {
-                    InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
-                    if (imm != null) {
-                        imm.showSoftInput(webView, 0);
-                    }
+                InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.showSoftInput(webView, InputMethodManager.SHOW_FORCED);
+                    webView.postDelayed(() -> {
+                        try {
+                            if (!webView.hasFocus()) {
+                                webView.requestFocus();
+                            }
+                            imm.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT);
+                        } catch (Throwable ignored) {
+                            // Ignore delayed OEM IME quirks
+                        }
+                    }, 80L);
                 }
             } catch (Throwable ignored) {
                 // Ignore OEM IME quirks
@@ -3218,6 +3192,7 @@ public class RetroTvSplashLogoView extends View {
 import android.app.ActionBar;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -4035,6 +4010,12 @@ public class MainActivity extends BridgeActivity {
             applyImmersiveFullscreenMode();
             ensureWebViewFocus();
         }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyImmersiveFullscreenMode();
     }
 
     @Override

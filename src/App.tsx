@@ -62,10 +62,16 @@ import {
   openAndroidWifiSettings,
   requestNativeBluetoothPermission,
   requestNativeWifiPermission,
-  showAndroidSoftKeyboardForElement,
   switchNativeTvInput,
   toggleNativeBluetooth,
 } from './services/systemSettings';
+import {
+  activateTextInputEdit,
+  armTextInputBorderOnly,
+  isActivelyEditingTextElement,
+  isTextInputElement,
+  unlockTextInputOnPointerDown,
+} from './utils/tvTextInput';
 import {
   fetchNativeInstalledApps,
   isNativeAndroidPlatform,
@@ -161,10 +167,29 @@ function shuffleIds(ids: string[], avoidFirstId?: string): string[] {
 }
 
 function getActiveDialog(): HTMLElement | null {
-  const dialogs = Array.from(
+  const candidates = Array.from(
     document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')
-  );
-  return dialogs.length > 0 ? dialogs[dialogs.length - 1] : null;
+  ).filter((el) => {
+    if (el.hasAttribute('hidden')) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    if (el.getClientRects().length === 0) return false;
+    return true;
+  });
+  if (candidates.length === 0) return null;
+  let topDialog = candidates[candidates.length - 1];
+  let topZ =
+    Number.parseInt(window.getComputedStyle(topDialog).zIndex || '0', 10) || 0;
+  for (let i = 0; i < candidates.length - 1; i++) {
+    const cand = candidates[i];
+    const z =
+      Number.parseInt(window.getComputedStyle(cand).zIndex || '0', 10) || 0;
+    if (z > topZ) {
+      topZ = z;
+      topDialog = cand;
+    }
+  }
+  return topDialog;
 }
 
 function getDialogFocusables(dialog: HTMLElement): HTMLElement[] {
@@ -175,59 +200,11 @@ function getDialogFocusables(dialog: HTMLElement): HTMLElement[] {
   );
   return candidates.filter((el) => {
     if (el.getAttribute('aria-hidden') === 'true') return false;
+    if (el.closest('[hidden], [aria-hidden="true"]')) return false;
+    if (el.getClientRects().length === 0) return false;
     const style = window.getComputedStyle(el);
     if (style.display === 'none' || style.visibility === 'hidden') return false;
     return true;
-  });
-}
-
-function isDialogTextInput(
-  el: EventTarget | null
-): el is HTMLInputElement | HTMLTextAreaElement {
-  if (el instanceof HTMLTextAreaElement) return !el.disabled;
-  if (el instanceof HTMLInputElement) {
-    return (
-      !el.disabled &&
-      ![
-        'range',
-        'checkbox',
-        'radio',
-        'file',
-        'button',
-        'submit',
-        'reset',
-        'hidden',
-      ].includes(el.type)
-    );
-  }
-  return false;
-}
-
-function armTextInputBorderOnly(el: HTMLInputElement | HTMLTextAreaElement): void {
-  delete el.dataset.tvTextEditing;
-  el.readOnly = true;
-}
-
-function activateTextInputEdit(el: HTMLInputElement | HTMLTextAreaElement): void {
-  el.dataset.tvActivating = 'true';
-  if (document.activeElement === el) {
-    el.blur();
-  }
-  el.dataset.tvTextEditing = 'true';
-  el.readOnly = false;
-  requestAnimationFrame(() => {
-    el.readOnly = false;
-    el.dataset.tvTextEditing = 'true';
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
-    el.focus({ preventScroll: true });
-    try {
-      const len = el.value.length;
-      el.setSelectionRange(len, len);
-    } catch {
-      // Ignore input types that disallow setSelectionRange
-    }
-    delete el.dataset.tvActivating;
-    void showAndroidSoftKeyboardForElement(el);
   });
 }
 
@@ -244,7 +221,7 @@ function setDialogFocusedElement(
     });
   if (!el) return;
   el.dataset.tvFocus = 'true';
-  if (isDialogTextInput(el) && el.dataset.tvTextEditing !== 'true') {
+  if (isTextInputElement(el) && el.dataset.tvTextEditing !== 'true') {
     armTextInputBorderOnly(el);
   }
   el.focus({ preventScroll: true });
@@ -508,7 +485,8 @@ export default function App() {
     const animationQuality: AnimationQuality =
       stored.animationQuality === 'basic' ||
       stored.animationQuality === 'smooth' ||
-      stored.animationQuality === 'polished'
+      stored.animationQuality === 'polished' ||
+      stored.animationQuality === 'fluid'
         ? stored.animationQuality
         : DEFAULT_SETTINGS.animationQuality;
 
@@ -526,6 +504,9 @@ export default function App() {
       hiddenWallpaperIds: Array.isArray(stored.hiddenWallpaperIds)
         ? stored.hiddenWallpaperIds.filter((id): id is string => typeof id === 'string')
         : [],
+      lockedWallpaperIds: Array.isArray(stored.lockedWallpaperIds)
+        ? stored.lockedWallpaperIds.filter((id): id is string => typeof id === 'string')
+        : [],
       publicReleaseRepo:
         typeof stored.publicReleaseRepo === 'string' &&
         parseGithubRepoSlug(stored.publicReleaseRepo)
@@ -542,7 +523,9 @@ export default function App() {
   const animationQuality: AnimationQuality = settings.animationQuality ?? 'smooth';
   const useLiteMode =
     animationQuality === 'basic' ||
-    (isNativeAndroid && animationQuality !== 'polished');
+    (isNativeAndroid &&
+      animationQuality !== 'polished' &&
+      animationQuality !== 'fluid');
 
   useEffect(() => {
     const root = document.documentElement;
@@ -1453,18 +1436,25 @@ export default function App() {
   // Responsive grid column calculation for D-pad navigation in Apps Drawer
   const getDrawerCols = () => (window.innerWidth >= 640 ? 5 : 2);
 
-  // Auto-focus first control & keep modal text inputs border-only until OK/tap
+  // Auto-focus first control & keep modal/drawer text inputs border-only until OK/tap
   useEffect(() => {
-    if (!modal) return;
+    const dialogOverlayActive = modal !== null || screen === 'weather';
+    if (!dialogOverlayActive) return;
     let subTimer: number | null = null;
     const armIdleInputs = (dialog: HTMLElement) => {
       const inputs = dialog.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
         'input, textarea'
       );
       inputs.forEach((el) => {
-        if (isDialogTextInput(el) && el.dataset.tvTextEditing !== 'true') {
-          el.readOnly = true;
+        if (!isTextInputElement(el)) return;
+        if (
+          el === document.activeElement ||
+          el.dataset.tvActivating === 'true' ||
+          el.dataset.tvTextEditing === 'true'
+        ) {
+          return;
         }
+        armTextInputBorderOnly(el);
       });
     };
 
@@ -1472,7 +1462,7 @@ export default function App() {
       const dialog = getActiveDialog();
       if (!dialog) return;
       armIdleInputs(dialog);
-      if (dialog.dataset.reactFocusManaged === 'true') {
+      if (!modal || dialog.dataset.reactFocusManaged === 'true') {
         return;
       }
       const focusables = getDialogFocusables(dialog);
@@ -1498,6 +1488,7 @@ export default function App() {
     };
 
     const onFocusIn = (e: FocusEvent) => {
+      if (!modal) return;
       const dialog = getActiveDialog();
       if (!dialog || !(e.target instanceof HTMLElement) || !dialog.contains(e.target)) return;
       if (dialog.dataset.reactFocusManaged === 'true') return;
@@ -1514,14 +1505,21 @@ export default function App() {
     const onPointerDown = (e: PointerEvent) => {
       const dialog = getActiveDialog();
       if (!dialog || !(e.target instanceof Node) || !dialog.contains(e.target)) return;
-      if (isDialogTextInput(e.target)) {
-        e.target.dataset.tvTextEditing = 'true';
-        e.target.readOnly = false;
+      if (isTextInputElement(e.target)) {
+        unlockTextInputOnPointerDown(e.target);
+      }
+    };
+
+    const onInputClick = (e: MouseEvent) => {
+      const dialog = getActiveDialog();
+      if (!dialog || !(e.target instanceof Node) || !dialog.contains(e.target)) return;
+      if (isTextInputElement(e.target)) {
+        activateTextInputEdit(e.target, { fromPointer: true });
       }
     };
 
     const onFocusOut = (e: FocusEvent) => {
-      if (isDialogTextInput(e.target)) {
+      if (isTextInputElement(e.target)) {
         if (e.target.dataset.tvActivating === 'true') return;
         armTextInputBorderOnly(e.target);
       }
@@ -1536,6 +1534,7 @@ export default function App() {
     observer.observe(document.body, { childList: true, subtree: true });
     document.addEventListener('focusin', onFocusIn, true);
     document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('click', onInputClick, true);
     document.addEventListener('focusout', onFocusOut, true);
 
     return () => {
@@ -1545,9 +1544,10 @@ export default function App() {
       observer.disconnect();
       document.removeEventListener('focusin', onFocusIn, true);
       document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('click', onInputClick, true);
       document.removeEventListener('focusout', onFocusOut, true);
     };
-  }, [modal, isNativeAndroid]);
+  }, [modal, screen, isNativeAndroid]);
 
   // Unified D-Pad Direction Handler (Keyboard + Touch Remote + Modal Spatial Navigation)
   const handleDirection = useCallback(
@@ -1849,7 +1849,7 @@ export default function App() {
         focusables[0] ??
         null;
       if (target) {
-        if (isDialogTextInput(target)) {
+        if (isTextInputElement(target)) {
           activateTextInputEdit(target);
         } else {
           target.click();
@@ -2051,11 +2051,20 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       const targetEl = e.target as HTMLElement | null;
       const tag = targetEl?.tagName;
-      const isTextInput = isDialogTextInput(targetEl);
-      const isActivelyEditingTextInput =
+      const isTextInput = isTextInputElement(targetEl);
+      if (
+        !isNativeAndroidPlatform() &&
         isTextInput &&
-        !targetEl.readOnly &&
-        targetEl.dataset.tvTextEditing === 'true';
+        targetEl.dataset.tvTextEditing !== 'true' &&
+        e.key.length === 1 &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
+        targetEl.readOnly = false;
+        targetEl.dataset.tvTextEditing = 'true';
+      }
+      const isActivelyEditingTextInput = isActivelyEditingTextElement(targetEl);
       const dir = getRemoteDirection(e);
       if (dir) {
         try {
@@ -2074,11 +2083,9 @@ export default function App() {
       ) {
         e.preventDefault();
         setTouchRemoteSuppressed(true);
-        if (isActivelyEditingTextInput && targetEl) {
-          if (modalRef.current) {
-            armTextInputBorderOnly(targetEl);
-          } else {
-            delete targetEl.dataset.tvTextEditing;
+        if (isActivelyEditingTextInput && isTextInput && targetEl) {
+          armTextInputBorderOnly(targetEl);
+          if (!modalRef.current) {
             targetEl.blur();
           }
           return;
@@ -2091,7 +2098,7 @@ export default function App() {
         if (tag === 'SELECT') return;
         e.preventDefault();
         setTouchRemoteSuppressed(true);
-        if (isActivelyEditingTextInput && targetEl) {
+        if (isActivelyEditingTextInput && isTextInput && targetEl) {
           armTextInputBorderOnly(targetEl);
           if (!modalRef.current) targetEl.blur();
         }
@@ -2099,7 +2106,7 @@ export default function App() {
         return;
       }
 
-      if (isActivelyEditingTextInput && targetEl) {
+      if (isActivelyEditingTextInput && isTextInput && targetEl) {
         if (dir === 'left' || dir === 'right') {
           let selStart: number | null = null;
           let selEnd: number | null = null;
@@ -2156,7 +2163,7 @@ export default function App() {
             (dialog ? getDialogFocusedElement(dialog, focusables) : null) ??
             focusables[0] ??
             null;
-          if (isDialogTextInput(modalTarget)) {
+          if (isTextInputElement(modalTarget)) {
             pendingModalTextEditRef.current = modalTarget;
             return;
           }
@@ -2180,10 +2187,7 @@ export default function App() {
       if (!isOkRemoteKey(e)) return;
       const targetEl = e.target as HTMLElement | null;
       const tag = targetEl?.tagName;
-      const isActivelyEditingTextInput =
-        isDialogTextInput(targetEl) &&
-        !targetEl.readOnly &&
-        targetEl.dataset.tvTextEditing === 'true';
+      const isActivelyEditingTextInput = isActivelyEditingTextElement(targetEl);
       if (!isActivelyEditingTextInput && tag !== 'SELECT') {
         e.preventDefault();
       }
@@ -2202,10 +2206,7 @@ export default function App() {
       }
       const targetEl = e.target as HTMLElement | null;
       const tag = targetEl?.tagName;
-      const isActivelyEditingTextInput =
-        isDialogTextInput(targetEl) &&
-        !targetEl.readOnly &&
-        targetEl.dataset.tvTextEditing === 'true';
+      const isActivelyEditingTextInput = isActivelyEditingTextElement(targetEl);
       if (isActivelyEditingTextInput || tag === 'SELECT') return;
 
       e.preventDefault();
@@ -2259,11 +2260,7 @@ export default function App() {
       }
       const activeEl = document.activeElement as HTMLElement | null;
       if (activeEl?.tagName === 'SELECT') return;
-      const isEditing =
-        isDialogTextInput(activeEl) &&
-        !activeEl.readOnly &&
-        activeEl.dataset.tvTextEditing === 'true';
-      if (isEditing && activeEl) {
+      if (isActivelyEditingTextElement(activeEl) && isTextInputElement(activeEl)) {
         if (detail === 'up' || detail === 'down') {
           armTextInputBorderOnly(activeEl);
           if (!modalRef.current) activeEl.blur();
@@ -2765,7 +2762,39 @@ export default function App() {
           usedWeatherFallback={usedWeatherFallback}
           refreshingCatalog={refreshingCatalog}
           removedCuratedCount={settings.hiddenWallpaperIds.length}
+          lockedWallpaperIds={settings.lockedWallpaperIds}
           isNativeAndroid={isNativeAndroid}
+          onToggleLockWallpaper={(id) =>
+            setSettings((s) => ({
+              ...s,
+              lockedWallpaperIds: s.lockedWallpaperIds.includes(id)
+                ? s.lockedWallpaperIds.filter((x) => x !== id)
+                : [...s.lockedWallpaperIds, id],
+            }))
+          }
+          onPurgeOldestWallpapers={(category) =>
+            setSettings((s) => {
+              const lockedSet = new Set(s.lockedWallpaperIds);
+              const hiddenSet = new Set(s.hiddenWallpaperIds);
+              const candidates = curatedWallpapers.filter((w) => {
+                if (w.sourceType !== 'curated') return false;
+                if (hiddenSet.has(w.id)) return false;
+                if (w.id === activeWallpaper.id) return false;
+                if (lockedSet.has(w.id)) return false;
+                if (category && w.category !== category) return false;
+                return true;
+              });
+              const toPurge = candidates.slice(0, 25);
+              if (toPurge.length === 0) return s;
+              const purgeIds = new Set(toPurge.map((w) => w.id));
+              return {
+                ...s,
+                hiddenWallpaperIds: Array.from(
+                  new Set([...s.hiddenWallpaperIds, ...purgeIds])
+                ),
+              };
+            })
+          }
           onToggleSlideshowPool={(poolKey: SlideshowPoolKey) =>
             setSettings((s) => ({
               ...s,

@@ -70,7 +70,11 @@ interface TvSystemSettingsPlugin {
     openedSettings?: boolean;
     enabled: boolean;
   }>;
-  showSoftInput(options?: { xRatio?: number; yRatio?: number }): Promise<void>;
+  showSoftInput(options?: {
+    xRatio?: number;
+    yRatio?: number;
+    allowTapFallback?: boolean;
+  }): Promise<void>;
   startQrPasteSession(options: {
     fieldLabel?: string;
     includeBackdropMeta?: boolean;
@@ -411,7 +415,8 @@ export async function requestNativeWifiPermission(): Promise<boolean> {
 
 export async function showAndroidSoftKeyboard(
   xRatio?: number,
-  yRatio?: number
+  yRatio?: number,
+  allowTapFallback = true
 ): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   try {
@@ -421,10 +426,16 @@ export async function showAndroidSoftKeyboard(
       Number.isFinite(xRatio) &&
       Number.isFinite(yRatio)
     ) {
-      window.dispatchEvent(new CustomEvent('tv-suppress-touch-remote-wake'));
-      await TvSystemSettings.showSoftInput({ xRatio, yRatio });
+      if (allowTapFallback) {
+        window.dispatchEvent(new CustomEvent('tv-suppress-touch-remote-wake'));
+      }
+      await TvSystemSettings.showSoftInput({
+        xRatio,
+        yRatio,
+        allowTapFallback,
+      });
     } else {
-      await TvSystemSettings.showSoftInput();
+      await TvSystemSettings.showSoftInput({ allowTapFallback });
     }
   } catch {
     // Ignore unsupported platform/IME errors
@@ -432,11 +443,12 @@ export async function showAndroidSoftKeyboard(
 }
 
 export async function showAndroidSoftKeyboardForElement(
-  el: HTMLElement | null
+  el: HTMLElement | null,
+  allowTapFallback = true
 ): Promise<void> {
   if (!Capacitor.isNativePlatform()) return;
   if (!el) {
-    await showAndroidSoftKeyboard();
+    await showAndroidSoftKeyboard(undefined, undefined, allowTapFallback);
     return;
   }
   const rect = el.getBoundingClientRect();
@@ -445,9 +457,9 @@ export async function showAndroidSoftKeyboardForElement(
   if (rect.width > 0 && rect.height > 0) {
     const xPx = Math.min(vw - 2, Math.max(2, rect.left + Math.min(rect.width * 0.5, rect.width - 8)));
     const yPx = Math.min(vh - 2, Math.max(2, rect.top + rect.height * 0.5));
-    await showAndroidSoftKeyboard(xPx / vw, yPx / vh);
+    await showAndroidSoftKeyboard(xPx / vw, yPx / vh, allowTapFallback);
   } else {
-    await showAndroidSoftKeyboard();
+    await showAndroidSoftKeyboard(undefined, undefined, allowTapFallback);
   }
 }
 

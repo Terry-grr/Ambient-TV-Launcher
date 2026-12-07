@@ -39,8 +39,8 @@
     <div
       id="boot-fallback"
       hidden
+      style="display: none"
       role="dialog"
-      aria-modal="true"
       aria-label="Launcher Safe Recovery"
       class="fixed inset-0 z-50 flex items-center justify-center bg-[#050608] p-6 text-white"
     >
@@ -127,20 +127,31 @@
               nativeGuard().notifyJsFallbackActive();
             } catch (_) {}
           }
+          fallbackEl.setAttribute('aria-modal', 'true');
+          fallbackEl.style.display = 'flex';
           fallbackEl.hidden = false;
           if (retryBtn) retryBtn.focus();
         }
 
+        var bootTimeoutMs = nativeGuard() ? 3000 : 12000;
         var bootTimer = window.setTimeout(function () {
           if (!window.__AMBIENT_TV_MOUNTED__) {
-            showFallback('WebView failed to load within 3 seconds. Your Home screen stayed open safely.');
+            showFallback(
+              nativeGuard()
+                ? 'WebView failed to load within 3 seconds. Your Home screen stayed open safely.'
+                : 'Preview took longer than expected to finish loading. Please retry.'
+            );
           }
-        }, 3000);
+        }, bootTimeoutMs);
 
         window.__notifyAmbientTvReady__ = function () {
           window.__AMBIENT_TV_MOUNTED__ = true;
           window.clearTimeout(bootTimer);
-          if (fallbackEl) fallbackEl.hidden = true;
+          if (fallbackEl) {
+            fallbackEl.hidden = true;
+            fallbackEl.style.display = 'none';
+            fallbackEl.removeAttribute('aria-modal');
+          }
           try {
             console.log('[AmbientTV] React mounted; notifying native ready handler');
             var guard = nativeGuard();
@@ -162,7 +173,11 @@
         window.__notifyAmbientTvFallback__ = function () {
           window.clearTimeout(bootTimer);
           document.documentElement.classList.remove('tv-launching');
-          if (fallbackEl) fallbackEl.hidden = true;
+          if (fallbackEl) {
+            fallbackEl.hidden = true;
+            fallbackEl.style.display = 'none';
+            fallbackEl.removeAttribute('aria-modal');
+          }
           try {
             var guard = nativeGuard();
             if (guard && typeof guard.notifyJsFallbackActive === 'function') {

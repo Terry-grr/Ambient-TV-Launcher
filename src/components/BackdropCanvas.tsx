@@ -160,7 +160,8 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
 
   const incomingCrop = incomingWallpaper?.cropScale ?? 1;
   const incomingScale =
-    effectiveQuality === 'polished' && !incomingVisible
+    (effectiveQuality === 'polished' || effectiveQuality === 'fluid') &&
+    !incomingVisible
       ? incomingCrop * 1.024
       : incomingCrop;
 

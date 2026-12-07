@@ -6,7 +6,7 @@ export type LauncherScreen =
   | 'weather';
 
 export type FerrofluidIntensity = 'subtle' | 'balanced' | 'vivid';
-export type AnimationQuality = 'basic' | 'smooth' | 'polished';
+export type AnimationQuality = 'basic' | 'smooth' | 'polished' | 'fluid';
 export type ClockFormat = '12h' | '24h';
 export type CuratedCategory =
   | 'nature'
@@ -217,6 +217,7 @@ export interface LauncherSettings {
   bluetoothDevices: BluetoothDevice[];
   showTouchRemote: boolean;
   customCapFeedUrl?: string;
+  lockedWallpaperIds: string[];
 }
 
 export type ModalOverlay =

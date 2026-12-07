@@ -38,12 +38,14 @@ const ANIMATION_QUALITY_STEPS: ReadonlyArray<AnimationQuality> = [
   'basic',
   'smooth',
   'polished',
+  'fluid',
 ];
 
 const ANIMATION_QUALITY_LABELS: Record<AnimationQuality, string> = {
   basic: 'Basic',
   smooth: 'Smooth',
   polished: 'Polished',
+  fluid: 'Fluid',
 };
 
 export interface QuickSettingsHandle {
@@ -162,7 +164,8 @@ export const QuickSettingsDrawer = forwardRef<
     const animQuality: AnimationQuality =
       settings.animationQuality ?? (liteMode ? 'smooth' : 'polished');
     const instantScroll =
-      animQuality === 'basic' || (liteMode && animQuality !== 'polished');
+      animQuality === 'basic' ||
+      (liteMode && animQuality !== 'polished' && animQuality !== 'fluid');
 
     const syncFocusToElement = useCallback(
       (el: HTMLElement | null, scroll = true) => {
@@ -292,7 +295,7 @@ export const QuickSettingsDrawer = forwardRef<
               const nextStep =
                 dir === 'left'
                   ? Math.max(0, curStep - 1)
-                  : Math.min(2, curStep + 1);
+                  : Math.min(ANIMATION_QUALITY_STEPS.length - 1, curStep + 1);
               if (nextStep !== curStep) {
                 onUpdateSettings({
                   animationQuality: ANIMATION_QUALITY_STEPS[nextStep],
@@ -1109,7 +1112,7 @@ export const QuickSettingsDrawer = forwardRef<
                           type="range"
                           data-qs-id="qs-disp-anim"
                           min={0}
-                          max={2}
+                          max={ANIMATION_QUALITY_STEPS.length - 1}
                           step={1}
                           onFocus={() => handleControlFocus('qs-disp-anim', null)}
                           value={Math.max(
@@ -1117,7 +1120,13 @@ export const QuickSettingsDrawer = forwardRef<
                             ANIMATION_QUALITY_STEPS.indexOf(animQuality)
                           )}
                           onChange={(e) => {
-                            const idx = Math.max(0, Math.min(2, Number(e.target.value)));
+                            const idx = Math.max(
+                              0,
+                              Math.min(
+                                ANIMATION_QUALITY_STEPS.length - 1,
+                                Number(e.target.value)
+                              )
+                            );
                             onUpdateSettings({
                               animationQuality: ANIMATION_QUALITY_STEPS[idx],
                             });

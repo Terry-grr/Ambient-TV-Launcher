@@ -53,7 +53,8 @@ export const AppsDrawer: React.FC<AppsDrawerProps> = ({
   const effectiveQuality: AnimationQuality =
     animationQuality ?? (liteMode ? 'smooth' : 'polished');
   const instantScroll =
-    effectiveQuality === 'basic' || (liteMode && effectiveQuality !== 'polished');
+    effectiveQuality === 'basic' ||
+    (liteMode && effectiveQuality !== 'polished' && effectiveQuality !== 'fluid');
 
   const pinnedApps = apps.slice(0, 5);
   const drawerApps = apps.slice(5);

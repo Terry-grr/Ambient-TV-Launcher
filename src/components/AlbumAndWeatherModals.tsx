@@ -16,11 +16,13 @@ import {
   Image as ImageIcon,
   ImagePlus,
   Link as LinkIcon,
+  Lock,
   QrCode,
   RefreshCw,
   SlidersHorizontal,
   Tag,
   Trash2,
+  Unlock,
   X,
 } from 'lucide-react';
 import {
@@ -43,6 +45,11 @@ import {
   LocalAlbumUploadMeta,
   normalizeAlbumName,
 } from '../utils/albumStorage';
+import {
+  armTextInputBorderOnly,
+  isActivelyEditingTextElement,
+  isTextInputElement,
+} from '../utils/tvTextInput';
 import { isSafeHttpUrl } from '../utils/urlValidation';
 import { QrCodeSvg } from './QrCodeSvg';
 import { QrPasteModal } from './QrPasteModal';
@@ -68,11 +75,14 @@ interface AlbumPickerModalProps {
   usedWeatherFallback: boolean;
   refreshingCatalog: boolean;
   removedCuratedCount: number;
+  lockedWallpaperIds: string[];
   isNativeAndroid?: boolean;
   onToggleSlideshowPool: (poolKey: SlideshowPoolKey) => void;
   onToggleCustomAlbumPool: (albumKey: string) => void;
   onToggleSyncWeather: () => void;
   onToggleImageWeatherTag: (wallpaperId: string, tag: WeatherTag) => void;
+  onToggleLockWallpaper: (id: string) => void;
+  onPurgeOldestWallpapers: (category?: CuratedCategory) => void;
   onRefreshCatalog: (category?: CuratedCategory) => Promise<void>;
   onRestoreCuratedWallpapers: () => void;
   onSelectWallpaper: (wallpaperId: string) => void;
@@ -114,11 +124,14 @@ export const AlbumPickerModal = forwardRef<
       usedWeatherFallback,
       refreshingCatalog,
       removedCuratedCount,
+      lockedWallpaperIds,
       isNativeAndroid = false,
       onToggleSlideshowPool,
       onToggleCustomAlbumPool,
       onToggleSyncWeather,
       onToggleImageWeatherTag,
+      onToggleLockWallpaper,
+      onPurgeOldestWallpapers,
       onRefreshCatalog,
       onRestoreCuratedWallpapers,
       onSelectWallpaper,
@@ -660,8 +673,8 @@ export const AlbumPickerModal = forwardRef<
     const raf = window.requestAnimationFrame(() => {
       const el = controlRefs.current[targetId];
       if (!el) return;
-      if (el instanceof HTMLInputElement && el.dataset.tvTextEditing !== 'true') {
-        el.readOnly = true;
+      if (isTextInputElement(el) && el.dataset.tvTextEditing !== 'true') {
+        armTextInputBorderOnly(el);
       }
       if (document.activeElement !== el) {
         el.focus({ preventScroll: true });
@@ -1019,6 +1032,26 @@ export const AlbumPickerModal = forwardRef<
                       : 'Pull More Images'}
                   </span>
                 </button>
+
+                <button
+                  ref={setControlRef('ap-purge-oldest')}
+                  type="button"
+                  data-tv-focus={focusedId === 'ap-purge-oldest' ? 'true' : undefined}
+                  onFocus={() => setFocus('ap-purge-oldest')}
+                  onClick={() => {
+                    setFocus('ap-purge-oldest');
+                    setActionCardId(null);
+                    onPurgeOldestWallpapers(refreshCategory);
+                  }}
+                  className="inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-xl border border-red-400/30 bg-red-500/10 px-3.5 text-xs font-medium whitespace-nowrap text-red-100 hover:bg-red-500/20 sm:text-sm"
+                >
+                  <Trash2 size={14} className="text-red-400" />
+                  <span>
+                    {refreshCategory
+                      ? `Purge Oldest (${CURATED_CATEGORY_LABELS[refreshCategory]})`
+                      : 'Purge Oldest (All)'}
+                  </span>
+                </button>
               </div>
 
               {/* Wallpaper 16:9 Grid (1 focus stop per card; OK opens Set Background / Edit Tags / Delete, Back returns to grid) */}
@@ -1110,6 +1143,13 @@ export const AlbumPickerModal = forwardRef<
                                 Active
                               </span>
                             )}
+
+                            {lockedWallpaperIds.includes(item.id) && (
+                              <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-lg bg-amber-500/90 px-2 py-0.5 text-[10px] font-semibold text-black shadow">
+                                <Lock size={10} strokeWidth={2.5} />
+                                Locked
+                              </span>
+                            )}
                           </div>
                           <div className="bg-black/65 px-3 py-2">
                             <p className="truncate text-xs font-medium text-white sm:text-sm">
@@ -1149,6 +1189,32 @@ export const AlbumPickerModal = forwardRef<
                               <Check size={13} />
                               <span>{isSelected ? 'Active' : 'Set Background'}</span>
                             </button>
+
+                            {item.sourceType === 'curated' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onToggleLockWallpaper(item.id);
+                                }}
+                                className={`flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors ${
+                                  lockedWallpaperIds.includes(item.id)
+                                    ? 'border-amber-400/40 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                                    : 'border-white/20 bg-white/10 text-white hover:bg-white/20'
+                                }`}
+                              >
+                                {lockedWallpaperIds.includes(item.id) ? (
+                                  <>
+                                    <Lock size={13} className="text-amber-300" />
+                                    <span>Locked / Kept</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Unlock size={13} />
+                                    <span>Lock / Keep</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
 
                             <button
                               type="button"
@@ -1561,34 +1627,7 @@ export const AlbumPickerModal = forwardRef<
               </div>
 
               {/* Custom Image URLs */}
-              <form
-                noValidate
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const trimmed = urlInput.trim();
-                  if (!isSafeHttpUrl(trimmed)) {
-                    setUrlError('Enter a valid http:// or https:// image URL.');
-                    return;
-                  }
-                  const cleanAlbum = normalizeAlbumName(urlAlbumInput);
-                  const albumKey = getAlbumPoolKey(cleanAlbum);
-                  setUrlError(null);
-                  onAddCustomUrl(
-                    trimmed,
-                    titleInput.trim() || 'Custom Backdrop',
-                    creatorInput.trim() || 'Web Image',
-                    cleanAlbum || undefined
-                  );
-                  setUrlInput('');
-                  setTitleInput('');
-                  setCreatorInput('');
-                  setUrlAlbumInput('');
-                  setBrowseFilter(albumKey ? `album:${albumKey}` : 'custom-urls');
-                  setFocus('ap-tab-images');
-                  setSectionTab('images');
-                }}
-                className="space-y-3 rounded-2xl border border-white/12 bg-white/[0.04] p-4"
-              >
+              <div className="space-y-3 rounded-2xl border border-white/12 bg-white/[0.04] p-4">
                 <div>
                   <h3 className="text-sm font-medium text-white">
                     Add Custom Image URL ({customUrlWallpapers.length} saved)
@@ -1598,100 +1637,149 @@ export const AlbumPickerModal = forwardRef<
                   </p>
                 </div>
 
-                <div className="flex flex-col gap-2.5 sm:flex-row">
-                  <input
-                    ref={setControlRef('ap-url-input')}
-                    type="text"
-                    inputMode="url"
-                    value={urlInput}
-                    data-tv-focus={focusedId === 'ap-url-input' ? 'true' : undefined}
-                    onFocus={() => setFocus('ap-url-input')}
-                    onChange={(e) => {
-                      setUrlInput(e.target.value);
-                      if (urlError) setUrlError(null);
-                      if (urlPasteNotice) setUrlPasteNotice(null);
-                    }}
-                    placeholder="https://example.com/backdrop.jpg"
-                    aria-label="Image URL"
-                    className="min-h-[44px] flex-1 rounded-xl border border-white/15 bg-black/40 px-3.5 text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
-                  />
-                  <button
-                    ref={(el) => {
-                      customUrlQrBtnRef.current = el;
-                      controlRefs.current['ap-url-qr'] = el;
-                    }}
-                    type="button"
-                    data-tv-focus={focusedId === 'ap-url-qr' ? 'true' : undefined}
-                    onFocus={() => setFocus('ap-url-qr')}
-                    onClick={() => {
-                      setFocus('ap-url-qr');
-                      setShowUrlQrModal(true);
-                    }}
-                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3.5 text-xs font-medium text-white hover:bg-white/15"
-                  >
-                    <QrCode size={14} />
-                    <span>Phone QR</span>
-                  </button>
-                  <button
-                    ref={(el) => {
-                      customUrlAddBtnRef.current = el;
-                      controlRefs.current['ap-url-add'] = el;
-                    }}
-                    type="submit"
-                    data-tv-focus={focusedId === 'ap-url-add' ? 'true' : undefined}
-                    onFocus={() => setFocus('ap-url-add')}
-                    onClick={() => setFocus('ap-url-add')}
-                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
-                  >
-                    <LinkIcon size={14} />
-                    <span>Add Image URL</span>
-                  </button>
-                </div>
+                {(() => {
+                  const submitCustomUrl = () => {
+                    const trimmed = urlInput.trim();
+                    if (!isSafeHttpUrl(trimmed)) {
+                      setUrlError('Enter a valid http:// or https:// image URL.');
+                      return;
+                    }
+                    const cleanAlbum = normalizeAlbumName(urlAlbumInput);
+                    const albumKey = getAlbumPoolKey(cleanAlbum);
+                    setUrlError(null);
+                    onAddCustomUrl(
+                      trimmed,
+                      titleInput.trim() || 'Custom Backdrop',
+                      creatorInput.trim() || 'Web Image',
+                      cleanAlbum || undefined
+                    );
+                    setUrlInput('');
+                    setTitleInput('');
+                    setCreatorInput('');
+                    setUrlAlbumInput('');
+                    setBrowseFilter(albumKey ? `album:${albumKey}` : 'custom-urls');
+                    setFocus('ap-tab-images');
+                    setSectionTab('images');
+                  };
 
-                {urlError && <p className="text-xs text-amber-300">{urlError}</p>}
-                {urlPasteNotice && !urlError && (
-                  <p className="text-xs text-emerald-300">{urlPasteNotice}</p>
-                )}
+                  const handleUrlFieldKeyDown = (
+                    e: React.KeyboardEvent<HTMLInputElement>
+                  ) => {
+                    if (
+                      e.key === 'Enter' &&
+                      isActivelyEditingTextElement(e.currentTarget)
+                    ) {
+                      e.preventDefault();
+                      submitCustomUrl();
+                    }
+                  };
 
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                  <input
-                    ref={setControlRef('ap-url-title-input')}
-                    type="text"
-                    value={titleInput}
-                    data-tv-focus={focusedId === 'ap-url-title-input' ? 'true' : undefined}
-                    onFocus={() => setFocus('ap-url-title-input')}
-                    onChange={(e) => setTitleInput(e.target.value)}
-                    maxLength={80}
-                    placeholder="Title (optional)"
-                    aria-label="Custom image title"
-                    className="min-h-[40px] rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
-                  />
-                  <input
-                    ref={setControlRef('ap-url-author-input')}
-                    type="text"
-                    value={creatorInput}
-                    data-tv-focus={focusedId === 'ap-url-author-input' ? 'true' : undefined}
-                    onFocus={() => setFocus('ap-url-author-input')}
-                    onChange={(e) => setCreatorInput(e.target.value)}
-                    maxLength={64}
-                    placeholder="Author (optional)"
-                    aria-label="Custom image author"
-                    className="min-h-[40px] rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
-                  />
-                  <input
-                    ref={setControlRef('ap-url-album-input')}
-                    type="text"
-                    value={urlAlbumInput}
-                    data-tv-focus={focusedId === 'ap-url-album-input' ? 'true' : undefined}
-                    onFocus={() => setFocus('ap-url-album-input')}
-                    onChange={(e) => setUrlAlbumInput(e.target.value)}
-                    maxLength={48}
-                    placeholder="Album (optional, e.g. Autumn)"
-                    aria-label="Custom image album"
-                    className="min-h-[40px] rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
-                  />
-                </div>
-              </form>
+                  return (
+                    <>
+                      <div className="flex flex-col gap-2.5 sm:flex-row">
+                        <input
+                          ref={setControlRef('ap-url-input')}
+                          type="text"
+                          inputMode="url"
+                          value={urlInput}
+                          data-tv-focus={focusedId === 'ap-url-input' ? 'true' : undefined}
+                          onFocus={() => setFocus('ap-url-input')}
+                          onKeyDown={handleUrlFieldKeyDown}
+                          onChange={(e) => {
+                            setUrlInput(e.target.value);
+                            if (urlError) setUrlError(null);
+                            if (urlPasteNotice) setUrlPasteNotice(null);
+                          }}
+                          placeholder="https://example.com/backdrop.jpg"
+                          aria-label="Image URL"
+                          className="min-h-[44px] flex-1 rounded-xl border border-white/15 bg-black/40 px-3.5 text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                        />
+                        <button
+                          ref={(el) => {
+                            customUrlQrBtnRef.current = el;
+                            controlRefs.current['ap-url-qr'] = el;
+                          }}
+                          type="button"
+                          data-tv-focus={focusedId === 'ap-url-qr' ? 'true' : undefined}
+                          onFocus={() => setFocus('ap-url-qr')}
+                          onClick={() => {
+                            setFocus('ap-url-qr');
+                            setShowUrlQrModal(true);
+                          }}
+                          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3.5 text-xs font-medium text-white hover:bg-white/15"
+                        >
+                          <QrCode size={14} />
+                          <span>Phone QR</span>
+                        </button>
+                        <button
+                          ref={(el) => {
+                            customUrlAddBtnRef.current = el;
+                            controlRefs.current['ap-url-add'] = el;
+                          }}
+                          type="button"
+                          data-tv-focus={focusedId === 'ap-url-add' ? 'true' : undefined}
+                          onFocus={() => setFocus('ap-url-add')}
+                          onClick={() => {
+                            setFocus('ap-url-add');
+                            submitCustomUrl();
+                          }}
+                          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+                        >
+                          <LinkIcon size={14} />
+                          <span>Add Image URL</span>
+                        </button>
+                      </div>
+
+                      {urlError && <p className="text-xs text-amber-300">{urlError}</p>}
+                      {urlPasteNotice && !urlError && (
+                        <p className="text-xs text-emerald-300">{urlPasteNotice}</p>
+                      )}
+
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                        <input
+                          ref={setControlRef('ap-url-title-input')}
+                          type="text"
+                          value={titleInput}
+                          data-tv-focus={focusedId === 'ap-url-title-input' ? 'true' : undefined}
+                          onFocus={() => setFocus('ap-url-title-input')}
+                          onKeyDown={handleUrlFieldKeyDown}
+                          onChange={(e) => setTitleInput(e.target.value)}
+                          maxLength={80}
+                          placeholder="Title (optional)"
+                          aria-label="Custom image title"
+                          className="min-h-[40px] rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                        />
+                        <input
+                          ref={setControlRef('ap-url-author-input')}
+                          type="text"
+                          value={creatorInput}
+                          data-tv-focus={focusedId === 'ap-url-author-input' ? 'true' : undefined}
+                          onFocus={() => setFocus('ap-url-author-input')}
+                          onKeyDown={handleUrlFieldKeyDown}
+                          onChange={(e) => setCreatorInput(e.target.value)}
+                          maxLength={64}
+                          placeholder="Author (optional)"
+                          aria-label="Custom image author"
+                          className="min-h-[40px] rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                        />
+                        <input
+                          ref={setControlRef('ap-url-album-input')}
+                          type="text"
+                          value={urlAlbumInput}
+                          data-tv-focus={focusedId === 'ap-url-album-input' ? 'true' : undefined}
+                          onFocus={() => setFocus('ap-url-album-input')}
+                          onKeyDown={handleUrlFieldKeyDown}
+                          onChange={(e) => setUrlAlbumInput(e.target.value)}
+                          maxLength={48}
+                          placeholder="Album (optional, e.g. Autumn)"
+                          aria-label="Custom image album"
+                          className="min-h-[40px] rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                        />
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
             </div>
           )}
         </div>

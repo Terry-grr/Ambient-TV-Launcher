@@ -219,6 +219,17 @@ html.tv-perf [role="dialog"] textarea[data-tv-focus="true"] {
     0 0 12px var(--tv-dialog-glow-strong) !important;
 }
 
+[role="dialog"] input[data-tv-text-editing="true"],
+[role="dialog"] textarea[data-tv-text-editing="true"],
+input[data-tv-text-editing="true"] {
+  border-color: rgba(125, 211, 252, 0.9) !important;
+  background-color: rgba(15, 23, 42, 0.85) !important;
+  box-shadow:
+    0 0 0 2px #0b0e15,
+    0 0 0 4px rgba(125, 211, 252, 0.95),
+    0 0 16px rgba(56, 189, 248, 0.45) !important;
+}
+
 /* 52-inch TV 10-foot UI scale balanced for native Android TV WebView */
 @media (min-width: 640px) {
   html.tv-perf {

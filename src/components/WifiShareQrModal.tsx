@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { Check, Eye, EyeOff, Trash2, Wifi, X } from 'lucide-react';
 import { WifiSecurityType } from '../types/launcher';
+import { armTextInputBorderOnly, isTextInputElement } from '../utils/tvTextInput';
 import { QrCodeSvg } from './QrCodeSvg';
 
 export interface WifiShareQrHandle {
@@ -78,6 +79,7 @@ export const WifiShareQrModal = forwardRef<
       []
     );
     const bodyRef = useRef<HTMLDivElement | null>(null);
+    const backdropDownRef = useRef(false);
 
     // Sync saved password when SSID switches to another known SSID
     const prevSsidRef = useRef(ssid);
@@ -131,10 +133,10 @@ export const WifiShareQrModal = forwardRef<
         const el = controlRefs.current[focusedId];
         if (!el) return;
         if (
-          el instanceof HTMLInputElement &&
+          isTextInputElement(el) &&
           el.dataset.tvTextEditing !== 'true'
         ) {
-          el.readOnly = true;
+          armTextInputBorderOnly(el);
         }
         if (document.activeElement !== el) {
           el.focus({ preventScroll: true });
@@ -222,7 +224,19 @@ export const WifiShareQrModal = forwardRef<
 
     return (
       <div
-        onClick={onClose}
+        onPointerDown={(e) => {
+          backdropDownRef.current = e.target === e.currentTarget;
+        }}
+        onClick={(e) => {
+          if (
+            backdropDownRef.current &&
+            e.target === e.currentTarget &&
+            !document.querySelector('[data-tv-activating="true"]')
+          ) {
+            onClose();
+          }
+          backdropDownRef.current = false;
+        }}
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
         role="dialog"
         aria-modal="true"
