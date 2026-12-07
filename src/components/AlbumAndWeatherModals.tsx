@@ -159,6 +159,20 @@ export const AlbumPickerModal = forwardRef<
     const [browseFilter, setBrowseFilter] = useState<AlbumBrowseFilter>('all');
     const [weatherFilter, setWeatherFilter] = useState<'all' | 'matches-now' | WeatherTag>('all');
     const [openFilterMenu, setOpenFilterMenu] = useState<'category' | 'weather' | null>(null);
+    const [filterMenuFocusedId, setFilterMenuFocusedId] = useState<string | null>(null);
+    const filterMenuFocusedIdRef = useRef<string | null>(null);
+    filterMenuFocusedIdRef.current = filterMenuFocusedId;
+    const setFilterMenuFocus = useCallback((nextId: string | null) => {
+      filterMenuFocusedIdRef.current = nextId;
+      setFilterMenuFocusedId(nextId);
+    }, []);
+    const filterMenuControlRefs = useRef<Record<string, HTMLElement | null>>({});
+    const setFilterMenuControlRef = useCallback(
+      (id: string) => (el: HTMLElement | null) => {
+        filterMenuControlRefs.current[id] = el;
+      },
+      []
+    );
     const [actionCardId, setActionCardId] = useState<string | null>(null);
     const [editingTagsId, setEditingTagsId] = useState<string | null>(null);
     const [editTitle, setEditTitle] = useState('');
@@ -280,6 +294,7 @@ export const AlbumPickerModal = forwardRef<
           openFilterMenu === 'category'
             ? categoryBtnRef.current
             : weatherBtnRef.current;
+        setFilterMenuFocus(null);
         setOpenFilterMenu(null);
         if (openFilterMenu === 'category') {
           setFocus('ap-filter-category');
@@ -541,9 +556,16 @@ export const AlbumPickerModal = forwardRef<
     { id: 'sources', label: 'Local & URLs', icon: LinkIcon },
   ];
 
-  const hasSubDialog = Boolean(
-    openFilterMenu || editingTagsId || actionCardId || showUrlQrModal || showPhotoQrModal
+  const filterMenuRows = useMemo<string[][]>(() => {
+    if (!openFilterMenu) return [];
+    const opts = openFilterMenu === 'category' ? categoryOptions : weatherOptions;
+    return [['fm-close'], ...opts.map((_, idx) => [`fm-opt-${idx}`])];
+  }, [openFilterMenu, categoryOptions, weatherOptions]);
+
+  const hasOtherSubDialog = Boolean(
+    editingTagsId || actionCardId || showUrlQrModal || showPhotoQrModal
   );
+  const hasSubDialog = Boolean(openFilterMenu || hasOtherSubDialog);
 
   const getNavigationRows = useCallback((): string[][] => {
     const cols = typeof window !== 'undefined' && window.innerWidth >= 640 ? 3 : 2;
@@ -660,10 +682,80 @@ export const AlbumPickerModal = forwardRef<
     return () => window.cancelAnimationFrame(raf);
   }, [hasSubDialog, focusedId, sectionTab, getNavigationRows, isNativeAndroid]);
 
+  useEffect(() => {
+    if (!openFilterMenu || hasOtherSubDialog) return;
+    const allIds = filterMenuRows.flat();
+    if (allIds.length === 0) return;
+
+    let targetId = filterMenuFocusedId;
+    if (!targetId || !allIds.includes(targetId)) {
+      const selectedIdx =
+        openFilterMenu === 'category'
+          ? categoryOptions.findIndex((o) => o.value === browseFilter)
+          : weatherOptions.findIndex((o) => o.value === weatherFilter);
+      const fallbackOpt = `fm-opt-${selectedIdx >= 0 ? selectedIdx : 0}`;
+      targetId = allIds.includes(fallbackOpt) ? fallbackOpt : allIds[0];
+    }
+
+    if (targetId !== filterMenuFocusedId) {
+      filterMenuFocusedIdRef.current = targetId;
+      setFilterMenuFocusedId(targetId);
+      return;
+    }
+
+    const raf = window.requestAnimationFrame(() => {
+      const el = filterMenuControlRefs.current[targetId];
+      if (!el) return;
+      if (document.activeElement !== el) {
+        el.focus({ preventScroll: true });
+      }
+      el.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+        behavior: isNativeAndroid ? 'auto' : 'smooth',
+      });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [
+    openFilterMenu,
+    hasOtherSubDialog,
+    filterMenuRows,
+    filterMenuFocusedId,
+    categoryOptions,
+    weatherOptions,
+    browseFilter,
+    weatherFilter,
+    isNativeAndroid,
+  ]);
+
   useImperativeHandle(
     ref,
     () => ({
       moveFocus: (dir) => {
+        if (hasOtherSubDialog) return false;
+        if (openFilterMenu) {
+          const rows = filterMenuRows;
+          if (rows.length === 0) return true;
+          const curId = filterMenuFocusedIdRef.current;
+          const r = curId ? rows.findIndex((row) => row.includes(curId)) : -1;
+          if (r === -1) {
+            const selectedIdx =
+              openFilterMenu === 'category'
+                ? categoryOptions.findIndex((o) => o.value === browseFilter)
+                : weatherOptions.findIndex((o) => o.value === weatherFilter);
+            const initialId = `fm-opt-${selectedIdx >= 0 ? selectedIdx : 0}`;
+            setFilterMenuFocus(
+              rows.some((row) => row.includes(initialId)) ? initialId : rows[0][0]
+            );
+            return true;
+          }
+          if (dir === 'down' && r < rows.length - 1) {
+            setFilterMenuFocus(rows[r + 1][0]);
+          } else if (dir === 'up' && r > 0) {
+            setFilterMenuFocus(rows[r - 1][0]);
+          }
+          return true;
+        }
         if (hasSubDialog) return false;
         const rows = getNavigationRows();
         const curId = focusedIdRef.current;
@@ -718,6 +810,7 @@ export const AlbumPickerModal = forwardRef<
             const nextTab = nextId.slice('ap-tab-'.length) as AlbumSectionTab;
             if (nextTab !== sectionTab) {
               setActionCardId(null);
+              setFilterMenuFocus(null);
               setOpenFilterMenu(null);
               setSectionTab(nextTab);
             }
@@ -726,6 +819,14 @@ export const AlbumPickerModal = forwardRef<
         return true;
       },
       activateFocused: () => {
+        if (hasOtherSubDialog) return false;
+        if (openFilterMenu) {
+          const curId = filterMenuFocusedIdRef.current;
+          const el = curId ? filterMenuControlRefs.current[curId] : null;
+          if (!el) return false;
+          el.click();
+          return true;
+        }
         if (hasSubDialog) return false;
         const el = controlRefs.current[focusedIdRef.current];
         if (!el) return false;
@@ -736,7 +837,20 @@ export const AlbumPickerModal = forwardRef<
         return true;
       },
     }),
-    [hasSubDialog, getNavigationRows, sectionTab, setFocus]
+    [
+      hasOtherSubDialog,
+      openFilterMenu,
+      filterMenuRows,
+      setFilterMenuFocus,
+      categoryOptions,
+      weatherOptions,
+      browseFilter,
+      weatherFilter,
+      hasSubDialog,
+      getNavigationRows,
+      sectionTab,
+      setFocus,
+    ]
   );
 
   return (
@@ -793,20 +907,22 @@ export const AlbumPickerModal = forwardRef<
                 role="tab"
                 aria-selected={active}
                 data-tv-focus={focusedId === controlId ? 'true' : undefined}
-                onFocus={() => {
-                  setFocus(controlId);
-                  if (sectionTab !== t.id) {
+                  onFocus={() => {
+                    setFocus(controlId);
+                    if (sectionTab !== t.id) {
+                      setActionCardId(null);
+                      setFilterMenuFocus(null);
+                      setOpenFilterMenu(null);
+                      setSectionTab(t.id);
+                    }
+                  }}
+                  onClick={() => {
+                    setFocus(controlId);
                     setActionCardId(null);
+                    setFilterMenuFocus(null);
                     setOpenFilterMenu(null);
                     setSectionTab(t.id);
-                  }
-                }}
-                onClick={() => {
-                  setFocus(controlId);
-                  setActionCardId(null);
-                  setOpenFilterMenu(null);
-                  setSectionTab(t.id);
-                }}
+                  }}
                 className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1 text-xs font-medium whitespace-nowrap transition-colors sm:text-sm ${
                   active
                     ? 'bg-white font-semibold text-[#07080A]'
@@ -838,6 +954,10 @@ export const AlbumPickerModal = forwardRef<
                   data-tv-focus={focusedId === 'ap-filter-category' ? 'true' : undefined}
                   onFocus={() => setFocus('ap-filter-category')}
                   onClick={() => {
+                    const selectedIdx = categoryOptions.findIndex(
+                      (o) => o.value === browseFilter
+                    );
+                    setFilterMenuFocus(`fm-opt-${selectedIdx >= 0 ? selectedIdx : 0}`);
                     setFocus('ap-filter-category');
                     setActionCardId(null);
                     setOpenFilterMenu('category');
@@ -860,6 +980,10 @@ export const AlbumPickerModal = forwardRef<
                   data-tv-focus={focusedId === 'ap-filter-weather' ? 'true' : undefined}
                   onFocus={() => setFocus('ap-filter-weather')}
                   onClick={() => {
+                    const selectedIdx = weatherOptions.findIndex(
+                      (o) => o.value === weatherFilter
+                    );
+                    setFilterMenuFocus(`fm-opt-${selectedIdx >= 0 ? selectedIdx : 0}`);
                     setFocus('ap-filter-weather');
                     setActionCardId(null);
                     setOpenFilterMenu('weather');
@@ -1585,6 +1709,7 @@ export const AlbumPickerModal = forwardRef<
                 openFilterMenu === 'category'
                   ? 'ap-filter-category'
                   : 'ap-filter-weather';
+              setFilterMenuFocus(null);
               setOpenFilterMenu(null);
               setFocus(targetFocusId);
               requestAnimationFrame(() => trigger?.focus({ preventScroll: true }));
@@ -1597,6 +1722,7 @@ export const AlbumPickerModal = forwardRef<
                 ? 'Select Album Category'
                 : 'Select Weather Filter'
             }
+            data-react-focus-managed="true"
           >
             <div
               onClick={(e) => e.stopPropagation()}
@@ -1609,7 +1735,11 @@ export const AlbumPickerModal = forwardRef<
                     : 'Filter by Weather'}
                 </h3>
                 <button
+                  ref={setFilterMenuControlRef('fm-close')}
                   type="button"
+                  data-dialog-close="true"
+                  data-tv-focus={filterMenuFocusedId === 'fm-close' ? 'true' : undefined}
+                  onFocus={() => setFilterMenuFocus('fm-close')}
                   onClick={() => {
                     const trigger =
                       openFilterMenu === 'category'
@@ -1619,6 +1749,7 @@ export const AlbumPickerModal = forwardRef<
                       openFilterMenu === 'category'
                         ? 'ap-filter-category'
                         : 'ap-filter-weather';
+                    setFilterMenuFocus(null);
                     setOpenFilterMenu(null);
                     setFocus(targetFocusId);
                     requestAnimationFrame(() => trigger?.focus({ preventScroll: true }));
@@ -1632,16 +1763,23 @@ export const AlbumPickerModal = forwardRef<
 
               <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-3.5 sm:p-4">
                 {openFilterMenu === 'category'
-                  ? categoryOptions.map((opt) => {
+                  ? categoryOptions.map((opt, idx) => {
                       const selected = browseFilter === opt.value;
+                      const controlId = `fm-opt-${idx}`;
                       return (
                         <button
+                          ref={setFilterMenuControlRef(controlId)}
                           key={opt.value}
                           type="button"
                           data-autofocus={selected ? 'true' : undefined}
+                          data-tv-focus={
+                            filterMenuFocusedId === controlId ? 'true' : undefined
+                          }
+                          onFocus={() => setFilterMenuFocus(controlId)}
                           onClick={() => {
                             setBrowseFilter(opt.value);
                             setActionCardId(null);
+                            setFilterMenuFocus(null);
                             setOpenFilterMenu(null);
                             setFocus('ap-filter-category');
                             requestAnimationFrame(() =>
@@ -1668,16 +1806,23 @@ export const AlbumPickerModal = forwardRef<
                         </button>
                       );
                     })
-                  : weatherOptions.map((opt) => {
+                  : weatherOptions.map((opt, idx) => {
                       const selected = weatherFilter === opt.value;
+                      const controlId = `fm-opt-${idx}`;
                       return (
                         <button
+                          ref={setFilterMenuControlRef(controlId)}
                           key={opt.value}
                           type="button"
                           data-autofocus={selected ? 'true' : undefined}
+                          data-tv-focus={
+                            filterMenuFocusedId === controlId ? 'true' : undefined
+                          }
+                          onFocus={() => setFilterMenuFocus(controlId)}
                           onClick={() => {
                             setWeatherFilter(opt.value);
                             setActionCardId(null);
+                            setFilterMenuFocus(null);
                             setOpenFilterMenu(null);
                             setFocus('ap-filter-weather');
                             requestAnimationFrame(() =>
