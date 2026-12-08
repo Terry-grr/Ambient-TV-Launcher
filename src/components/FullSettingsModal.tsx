@@ -115,6 +115,7 @@ const ANIMATION_QUALITY_STEPS: ReadonlyArray<AnimationQuality> = [
   'smooth',
   'polished',
   'fluid',
+  'spotlight',
 ];
 
 const ANIMATION_QUALITY_LABELS: Record<AnimationQuality, string> = {
@@ -122,6 +123,7 @@ const ANIMATION_QUALITY_LABELS: Record<AnimationQuality, string> = {
   smooth: 'Smooth',
   polished: 'Polished',
   fluid: 'Fluid',
+  spotlight: 'Spotlight',
 };
 
 export const FullSettingsModal = forwardRef<

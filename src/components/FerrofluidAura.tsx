@@ -276,6 +276,7 @@ export const FerrofluidAura: React.FC<FerrofluidAuraProps> = ({
   const isBasic = effectiveQuality === 'basic' || reducedMotion;
   const isPolished = effectiveQuality === 'polished' && !reducedMotion;
   const isFluid = effectiveQuality === 'fluid' && !reducedMotion;
+  const isSpotlight = effectiveQuality === 'spotlight' && !reducedMotion;
 
   const pad = variant === 'row' ? 2 : 3;
   const innerRadius = measuredRadius ?? borderRadius;
@@ -381,12 +382,18 @@ export const FerrofluidAura: React.FC<FerrofluidAuraProps> = ({
     const container = containerRef.current;
 
     const ro = new ResizeObserver(() => measure());
-    if (container) ro.observe(container);
+    if (container) {
+      ro.observe(container);
+      container.addEventListener('scroll', measure, { passive: true });
+    }
     window.addEventListener('resize', measure);
 
     return () => {
       cancelAnimationFrame(measureRaf);
       ro.disconnect();
+      if (container) {
+        container.removeEventListener('scroll', measure);
+      }
       window.removeEventListener('resize', measure);
     };
   }, [activeKey, containerRef, getElementByKey]);
@@ -800,12 +807,52 @@ export const FerrofluidAura: React.FC<FerrofluidAuraProps> = ({
   const moveTransition =
     isBasic || isFluid
       ? 'none'
-      : isPolished
-      ? 'transform 210ms cubic-bezier(0.16, 1, 0.36, 1), opacity 160ms ease-out'
-      : 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 120ms ease-out';
+      : isPolished || isSpotlight
+      ? 'transform 360ms cubic-bezier(0.22, 1, 0.36, 1), width 360ms cubic-bezier(0.22, 1, 0.36, 1), height 360ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease-out'
+      : 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1), width 140ms cubic-bezier(0.22, 1, 0.36, 1), height 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 120ms ease-out';
+
+  const isRow = variant === 'row';
+  const spotW = isRow ? Math.round(targetW + 28) : Math.max(220, Math.round(targetW * 1.45));
+  const spotH = isRow ? Math.round(targetH + 18) : Math.max(150, Math.round(targetH * 1.45));
+  const spotRadius = isRow ? `${Math.max(10, targetR + 6)}px` : '50%';
+  const spotBlur = isRow ? '10px' : '16px';
+  const spotlightBg = isRow
+    ? pulseActive
+      ? 'radial-gradient(ellipse at center, rgba(252, 211, 77, 0.11) 0%, rgba(252, 211, 77, 0.06) 45%, rgba(252, 211, 77, 0) 75%)'
+      : 'radial-gradient(ellipse at center, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.05) 45%, rgba(255, 255, 255, 0) 75%)'
+    : pulseActive
+    ? 'radial-gradient(ellipse at center, rgba(252, 211, 77, 0.20) 0%, rgba(252, 211, 77, 0.14) 40%, rgba(252, 211, 77, 0) 72%)'
+    : 'radial-gradient(ellipse at center, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.12) 40%, rgba(255, 255, 255, 0) 72%)';
 
   return (
     <>
+      {isSpotlight && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 left-0 z-0 will-change-[transform,opacity]"
+          style={{
+            width: `${targetW}px`,
+            height: `${targetH}px`,
+            transform: `translate3d(${targetX}px, ${targetY}px, 0)`,
+            transition: moveTransition,
+          }}
+        >
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 will-change-transform"
+            style={{
+              width: `${spotW}px`,
+              height: `${spotH}px`,
+              borderRadius: spotRadius,
+              background: spotlightBg,
+              filter: `blur(${spotBlur})`,
+              transition:
+                'width 360ms cubic-bezier(0.22, 1, 0.36, 1), height 360ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 360ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+          />
+        </div>
+      )}
+
       <div
         ref={ringBoxRef}
         aria-hidden="true"
@@ -818,17 +865,18 @@ export const FerrofluidAura: React.FC<FerrofluidAuraProps> = ({
         }}
       >
         <div
-          key={isPolished ? `wrap-${wrapCycle}` : 'steady'}
+          key={isPolished && !isRow ? `wrap-${wrapCycle}` : 'steady'}
           className={`relative h-full w-full overflow-hidden box-border ${
-            isPolished && wrapCycle > 0 ? 'animate-ferro-wrap' : ''
+            isPolished && !isRow && wrapCycle > 0 ? 'animate-ferro-wrap' : ''
           }`}
           style={{
             borderRadius: `${targetR}px`,
             border: `${ringStrokeWidth}px solid ${crispColor}`,
             boxShadow,
+            transition: 'border-radius 360ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
         >
-          {isPolished && wrapCycle > 0 && (
+          {isPolished && !isRow && wrapCycle > 0 && (
             <div
               aria-hidden="true"
               className="animate-ferro-sheen pointer-events-none absolute inset-y-0 left-0 w-1/2"

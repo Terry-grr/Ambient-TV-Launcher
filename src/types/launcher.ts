@@ -6,7 +6,7 @@ export type LauncherScreen =
   | 'weather';
 
 export type FerrofluidIntensity = 'subtle' | 'balanced' | 'vivid';
-export type AnimationQuality = 'basic' | 'smooth' | 'polished' | 'fluid';
+export type AnimationQuality = 'basic' | 'smooth' | 'polished' | 'fluid' | 'spotlight';
 export type ClockFormat = '12h' | '24h';
 export type CuratedCategory =
   | 'nature'

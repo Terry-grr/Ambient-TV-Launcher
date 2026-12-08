@@ -486,7 +486,8 @@ export default function App() {
       stored.animationQuality === 'basic' ||
       stored.animationQuality === 'smooth' ||
       stored.animationQuality === 'polished' ||
-      stored.animationQuality === 'fluid'
+      stored.animationQuality === 'fluid' ||
+      stored.animationQuality === 'spotlight'
         ? stored.animationQuality
         : DEFAULT_SETTINGS.animationQuality;
 
@@ -525,7 +526,8 @@ export default function App() {
     animationQuality === 'basic' ||
     (isNativeAndroid &&
       animationQuality !== 'polished' &&
-      animationQuality !== 'fluid');
+      animationQuality !== 'fluid' &&
+      animationQuality !== 'spotlight');
 
   useEffect(() => {
     const root = document.documentElement;

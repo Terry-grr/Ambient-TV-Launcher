@@ -39,6 +39,7 @@ const ANIMATION_QUALITY_STEPS: ReadonlyArray<AnimationQuality> = [
   'smooth',
   'polished',
   'fluid',
+  'spotlight',
 ];
 
 const ANIMATION_QUALITY_LABELS: Record<AnimationQuality, string> = {
@@ -46,6 +47,7 @@ const ANIMATION_QUALITY_LABELS: Record<AnimationQuality, string> = {
   smooth: 'Smooth',
   polished: 'Polished',
   fluid: 'Fluid',
+  spotlight: 'Spotlight',
 };
 
 export interface QuickSettingsHandle {
@@ -165,7 +167,10 @@ export const QuickSettingsDrawer = forwardRef<
       settings.animationQuality ?? (liteMode ? 'smooth' : 'polished');
     const instantScroll =
       animQuality === 'basic' ||
-      (liteMode && animQuality !== 'polished' && animQuality !== 'fluid');
+      (liteMode &&
+        animQuality !== 'polished' &&
+        animQuality !== 'fluid' &&
+        animQuality !== 'spotlight');
 
     const syncFocusToElement = useCallback(
       (el: HTMLElement | null, scroll = true) => {
@@ -507,6 +512,7 @@ export const QuickSettingsDrawer = forwardRef<
         role="dialog"
         aria-modal="true"
         aria-label="Quick Settings"
+        data-qs-drawer="true"
       >
         {/* Backdrop click/tap closes drawer */}
         <div
@@ -562,7 +568,7 @@ export const QuickSettingsDrawer = forwardRef<
               activeKey={focusedIndex !== null ? rows[focusedIndex]?.id ?? null : null}
               getElementByKey={getRowEl}
               intensity={settings.ferrofluidIntensity}
-              animationQuality={animQuality}
+              animationQuality={animQuality === 'fluid' ? 'polished' : animQuality}
               borderRadius={10}
               variant="row"
               liteMode={liteMode}
@@ -581,6 +587,7 @@ export const QuickSettingsDrawer = forwardRef<
                     }}
                     type="button"
                     data-qs-id={row.id}
+                    data-qs-row="true"
                     onMouseEnter={() => {
                       if (performance.now() - lastKeyboardNavRef.current > 400) {
                         handleControlFocus(row.id, idx);
@@ -591,7 +598,7 @@ export const QuickSettingsDrawer = forwardRef<
                       handleControlFocus(row.id, idx);
                       row.action();
                     }}
-                    className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors focus-visible:outline-none sm:min-h-[52px]"
+                    className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors focus:outline-none focus:ring-0 focus:shadow-none focus-visible:outline-none focus-visible:ring-0 focus-visible:shadow-none sm:min-h-[52px]"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
                       <div
