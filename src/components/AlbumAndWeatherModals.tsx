@@ -19,6 +19,7 @@ import {
   Lock,
   QrCode,
   RefreshCw,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   Tag,
@@ -54,6 +55,8 @@ import {
   getAlbumPoolKey,
   LocalAlbumUploadMeta,
   normalizeAlbumName,
+  resolveWallpaperDisplayUrl,
+  subscribePolyHavenCrops,
 } from '../utils/albumStorage';
 import {
   armTextInputBorderOnly,
@@ -63,6 +66,10 @@ import {
 import { isSafeHttpUrl } from '../utils/urlValidation';
 import { QrCodeSvg } from './QrCodeSvg';
 import { QrImageSearchModal } from './QrImageSearchModal';
+import {
+  isExplicitOrUnsafeCandidate,
+  isSearchQueryBlocked,
+} from '../utils/contentSafetyFilter';
 import { QrPasteModal } from './QrPasteModal';
 import { QrPhotoUploadModal } from './QrPhotoUploadModal';
 
@@ -86,16 +93,19 @@ interface AlbumPickerModalProps {
   usedWeatherFallback: boolean;
   refreshingCatalog: boolean;
   removedCuratedCount: number;
+  restorableWallpapers: WallpaperItem[];
   lockedWallpaperIds: string[];
   isNativeAndroid?: boolean;
   onToggleSlideshowPool: (poolKey: SlideshowPoolKey) => void;
   onToggleCustomAlbumPool: (albumKey: string) => void;
+  onSetAllSlideshowPools: (enabled: boolean, albumKeys: string[]) => void;
   onToggleSyncWeather: () => void;
   onToggleImageWeatherTag: (wallpaperId: string, tag: WeatherTag) => void;
   onToggleLockWallpaper: (id: string) => void;
   onPurgeOldestWallpapers: (category?: CuratedCategory) => void;
   onRefreshCatalog: (category?: CuratedCategory) => Promise<void>;
-  onRestoreCuratedWallpapers: () => void;
+  onRestoreSelectedWallpapers: (ids: string[]) => void;
+  onClearUntickedRestorable: (untickedIds: string[]) => void;
   onSelectWallpaper: (wallpaperId: string) => void;
   onUploadFiles: (files: FileList | File[], meta?: LocalAlbumUploadMeta) => Promise<void>;
   onDeleteLocalPhoto: (id: string) => Promise<void>;
@@ -146,16 +156,19 @@ export const AlbumPickerModal = forwardRef<
       usedWeatherFallback,
       refreshingCatalog,
       removedCuratedCount,
+      restorableWallpapers,
       lockedWallpaperIds,
       isNativeAndroid = false,
       onToggleSlideshowPool,
       onToggleCustomAlbumPool,
+      onSetAllSlideshowPools,
       onToggleSyncWeather,
       onToggleImageWeatherTag,
       onToggleLockWallpaper,
       onPurgeOldestWallpapers,
       onRefreshCatalog,
-      onRestoreCuratedWallpapers,
+      onRestoreSelectedWallpapers,
+      onClearUntickedRestorable,
       onSelectWallpaper,
       onUploadFiles,
       onDeleteLocalPhoto,
@@ -174,6 +187,7 @@ export const AlbumPickerModal = forwardRef<
     const multiPhotoInputRef = useRef<HTMLInputElement | null>(null);
     const categoryBtnRef = useRef<HTMLButtonElement | null>(null);
     const weatherBtnRef = useRef<HTMLButtonElement | null>(null);
+    const sourceFilterBtnRef = useRef<HTMLButtonElement | null>(null);
     const bodyRef = useRef<HTMLDivElement | null>(null);
     const controlRefs = useRef<Record<string, HTMLElement | null>>({});
     const setControlRef = useCallback(
@@ -182,6 +196,13 @@ export const AlbumPickerModal = forwardRef<
       },
       []
     );
+
+    const [, setCropRevision] = useState(0);
+    useEffect(() => {
+      return subscribePolyHavenCrops(() => {
+        setCropRevision((n) => n + 1);
+      });
+    }, []);
 
     const [sectionTab, setSectionTab] = useState<AlbumSectionTab>('images');
     const [focusedId, setFocusedId] = useState<string>('ap-tab-images');
@@ -197,7 +218,7 @@ export const AlbumPickerModal = forwardRef<
 
     const [browseFilter, setBrowseFilter] = useState<AlbumBrowseFilter>('all');
     const [weatherFilter, setWeatherFilter] = useState<'all' | 'matches-now' | WeatherTag>('all');
-    const [openFilterMenu, setOpenFilterMenu] = useState<'category' | 'weather' | null>(null);
+    const [openFilterMenu, setOpenFilterMenu] = useState<'category' | 'weather' | 'sources' | null>(null);
     const [filterMenuFocusedId, setFilterMenuFocusedId] = useState<string | null>(null);
     const filterMenuFocusedIdRef = useRef<string | null>(null);
     filterMenuFocusedIdRef.current = filterMenuFocusedId;
@@ -229,6 +250,25 @@ export const AlbumPickerModal = forwardRef<
     const [showUrlQrModal, setShowUrlQrModal] = useState(false);
     const [showPhotoQrModal, setShowPhotoQrModal] = useState(false);
     const [showSearchQrModal, setShowSearchQrModal] = useState(false);
+    const [showRestoreModal, setShowRestoreModal] = useState(false);
+    const [selectedRestoreIds, setSelectedRestoreIds] = useState<Record<string, boolean>>({});
+    const [brokenRestoreIds, setBrokenRestoreIds] = useState<Record<string, boolean>>({});
+    const [restoreFocusedId, setRestoreFocusedId] = useState<string>('restore-select-all');
+    const restoreFocusedIdRef = useRef<string>('restore-select-all');
+    restoreFocusedIdRef.current = restoreFocusedId;
+    const setRestoreFocus = useCallback((nextId: string) => {
+      restoreFocusedIdRef.current = nextId;
+      setRestoreFocusedId(nextId);
+    }, []);
+    const restoreControlRefs = useRef<Record<string, HTMLElement | null>>({});
+    const setRestoreControlRef = useCallback(
+      (id: string) => (el: HTMLElement | null) => {
+        restoreControlRefs.current[id] = el;
+      },
+      []
+    );
+    const restoreBodyRef = useRef<HTMLDivElement | null>(null);
+    const restorePreserveScrollRef = useRef<number | null>(null);
     const [photoQrNotice, setPhotoQrNotice] = useState<string | null>(null);
     const [uploading, setUploading] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
@@ -349,6 +389,25 @@ export const AlbumPickerModal = forwardRef<
     const sourcesToUse = overrideSources ?? selectedSearchSources;
     if (sourcesToUse.length === 0) {
       setSearchError('Select at least one image source above before searching.');
+      return;
+    }
+    if (isSearchQueryBlocked(q)) {
+      searchTokenRef.current += 1;
+      preserveScrollTopRef.current = bodyRef.current?.scrollTop ?? null;
+      setActiveSearchQuery(q);
+      setActiveSearchSources(sourcesToUse);
+      setSearchingImages(false);
+      setSearchingMore(false);
+      setSearchPage(1);
+      setHasMoreSearchResults(false);
+      setSearchResults([]);
+      setSelectedSearchIds({});
+      setFallbackPreviewIds({});
+      setBrokenSearchIds({});
+      setSearchInfoNotice(null);
+      setSearchError(
+        'No landscape HD images (at least 1280×720 visible at 16:9) matched that search. Try broader keywords or enable more sources.'
+      );
       return;
     }
     const reqId = ++searchTokenRef.current;
@@ -475,9 +534,47 @@ export const AlbumPickerModal = forwardRef<
   );
   selectedSearchCountRef.current = selectedSearchItems.length;
 
+  const tickedRestoreIds = useMemo(
+    () =>
+      restorableWallpapers
+        .filter((item) => Boolean(selectedRestoreIds[item.id]))
+        .map((item) => item.id),
+    [restorableWallpapers, selectedRestoreIds]
+  );
+
+  const untickedRestoreIds = useMemo(
+    () =>
+      restorableWallpapers
+        .filter((item) => !selectedRestoreIds[item.id])
+        .map((item) => item.id),
+    [restorableWallpapers, selectedRestoreIds]
+  );
+
+  const openRestoreDeletedDialog = useCallback(() => {
+    setSelectedRestoreIds({});
+    setBrokenRestoreIds({});
+    setRestoreFocus('restore-select-all');
+    setShowRestoreModal(true);
+  }, [setRestoreFocus]);
+
+  useEffect(() => {
+    if (showRestoreModal && restorableWallpapers.length === 0) {
+      setShowRestoreModal(false);
+      setFocus('ap-purge-oldest');
+    }
+  }, [showRestoreModal, restorableWallpapers.length, setFocus]);
+
   useEffect(() => {
     const onSubBack = (e: Event) => {
       if (showUrlQrModal || showPhotoQrModal || showSearchQrModal) return;
+      if (showRestoreModal) {
+        e.preventDefault();
+        setShowRestoreModal(false);
+        setFocus(
+          restorableWallpapers.length > 0 ? 'ap-restore-deleted' : 'ap-purge-oldest'
+        );
+        return;
+      }
       if (editingTagsId) {
         e.preventDefault();
         const targetId = editingTagsId;
@@ -492,14 +589,18 @@ export const AlbumPickerModal = forwardRef<
         const trigger =
           openFilterMenu === 'category'
             ? categoryBtnRef.current
-            : weatherBtnRef.current;
+            : openFilterMenu === 'weather'
+            ? weatherBtnRef.current
+            : sourceFilterBtnRef.current;
+        const targetFocusId =
+          openFilterMenu === 'category'
+            ? 'ap-filter-category'
+            : openFilterMenu === 'weather'
+            ? 'ap-filter-weather'
+            : 'ap-search-filter-sources';
         setFilterMenuFocus(null);
         setOpenFilterMenu(null);
-        if (openFilterMenu === 'category') {
-          setFocus('ap-filter-category');
-        } else {
-          setFocus('ap-filter-weather');
-        }
+        setFocus(targetFocusId);
         requestAnimationFrame(() => trigger?.focus({ preventScroll: true }));
         return;
       }
@@ -516,6 +617,8 @@ export const AlbumPickerModal = forwardRef<
     showUrlQrModal,
     showPhotoQrModal,
     showSearchQrModal,
+    showRestoreModal,
+    restorableWallpapers.length,
     editingTagsId,
     openFilterMenu,
     actionCardId,
@@ -761,14 +864,46 @@ export const AlbumPickerModal = forwardRef<
 
   const filterMenuRows = useMemo<string[][]>(() => {
     if (!openFilterMenu) return [];
+    if (openFilterMenu === 'sources') {
+      return [
+        ['fm-close'],
+        ['fm-opt-all'],
+        ...SEARCH_ARCHIVE_SOURCES.map((_, idx) => [`fm-opt-${idx}`]),
+        ['fm-done'],
+      ];
+    }
     const opts = openFilterMenu === 'category' ? categoryOptions : weatherOptions;
     return [['fm-close'], ...opts.map((_, idx) => [`fm-opt-${idx}`])];
   }, [openFilterMenu, categoryOptions, weatherOptions]);
 
+  const restoreModalRows = useMemo<string[][]>(() => {
+    if (!showRestoreModal) return [];
+    const cols = typeof window !== 'undefined' && window.innerWidth >= 640 ? 3 : 2;
+    const actionRow = ['restore-select-all'];
+    if (untickedRestoreIds.length > 0) {
+      actionRow.push('restore-clear-unticked');
+    }
+    if (tickedRestoreIds.length > 0) {
+      actionRow.push('restore-confirm');
+    }
+    const rows: string[][] = [['restore-close'], actionRow];
+    for (let i = 0; i < restorableWallpapers.length; i += cols) {
+      rows.push(
+        restorableWallpapers.slice(i, i + cols).map((w) => `restore-card-${w.id}`)
+      );
+    }
+    return rows.filter((r) => r.length > 0);
+  }, [
+    showRestoreModal,
+    restorableWallpapers,
+    tickedRestoreIds.length,
+    untickedRestoreIds.length,
+  ]);
+
   const hasOtherSubDialog = Boolean(
     editingTagsId || actionCardId || showUrlQrModal || showPhotoQrModal || showSearchQrModal
   );
-  const hasSubDialog = Boolean(openFilterMenu || hasOtherSubDialog);
+  const hasSubDialog = Boolean(openFilterMenu || showRestoreModal || hasOtherSubDialog);
 
   const getNavigationRows = useCallback((): string[][] => {
     const cols = typeof window !== 'undefined' && window.innerWidth >= 640 ? 3 : 2;
@@ -778,7 +913,15 @@ export const AlbumPickerModal = forwardRef<
     ];
 
     if (sectionTab === 'images') {
-      const filterRow = ['ap-filter-category', 'ap-filter-weather', 'ap-pull-more'];
+      const filterRow = [
+        'ap-filter-category',
+        'ap-filter-weather',
+        'ap-pull-more',
+        'ap-purge-oldest',
+      ];
+      if (removedCuratedCount > 0) {
+        filterRow.push('ap-restore-deleted');
+      }
       rows.push(filterRow);
       for (let i = 0; i < visibleWallpapers.length; i += cols) {
         rows.push(
@@ -797,9 +940,7 @@ export const AlbumPickerModal = forwardRef<
         'ap-interval-240',
         'ap-interval--1',
       ]);
-      if (removedCuratedCount > 0) {
-        rows.push(['ap-restore-curated']);
-      }
+      rows.push(['ap-pools-select-all']);
       const poolKeys = Object.keys(SLIDESHOW_POOL_LABELS) as SlideshowPoolKey[];
       for (let i = 0; i < poolKeys.length; i += cols) {
         rows.push(poolKeys.slice(i, i + cols).map((k) => `ap-pool-${k}`));
@@ -846,13 +987,7 @@ export const AlbumPickerModal = forwardRef<
       }
     } else if (sectionTab === 'search') {
       rows.push(['ap-search-input', 'ap-search-qr', 'ap-search-btn']);
-      const sourceIds = [
-        'ap-search-src-all',
-        ...SEARCH_ARCHIVE_SOURCES.map((_, idx) => `ap-search-src-${idx}`),
-      ];
-      for (let i = 0; i < sourceIds.length; i += cols) {
-        rows.push(sourceIds.slice(i, i + cols));
-      }
+      rows.push(['ap-search-filter-sources']);
       rows.push(['ap-search-album-input']);
       if (namedAlbums.length > 0) {
         for (let i = 0; i < namedAlbums.length; i += cols) {
@@ -936,6 +1071,14 @@ export const AlbumPickerModal = forwardRef<
           top: 0,
           behavior: isNativeAndroid ? 'auto' : 'smooth',
         });
+      } else if (
+        rows.length > 2 &&
+        rows[rows.length - 1]?.includes(targetId)
+      ) {
+        bodyRef.current?.scrollTo({
+          top: bodyRef.current.scrollHeight,
+          behavior: isNativeAndroid ? 'auto' : 'smooth',
+        });
       } else {
         el.scrollIntoView({
           block: 'nearest',
@@ -954,12 +1097,16 @@ export const AlbumPickerModal = forwardRef<
 
     let targetId = filterMenuFocusedId;
     if (!targetId || !allIds.includes(targetId)) {
-      const selectedIdx =
-        openFilterMenu === 'category'
-          ? categoryOptions.findIndex((o) => o.value === browseFilter)
-          : weatherOptions.findIndex((o) => o.value === weatherFilter);
-      const fallbackOpt = `fm-opt-${selectedIdx >= 0 ? selectedIdx : 0}`;
-      targetId = allIds.includes(fallbackOpt) ? fallbackOpt : allIds[0];
+      if (openFilterMenu === 'sources') {
+        targetId = 'fm-opt-all';
+      } else {
+        const selectedIdx =
+          openFilterMenu === 'category'
+            ? categoryOptions.findIndex((o) => o.value === browseFilter)
+            : weatherOptions.findIndex((o) => o.value === weatherFilter);
+        const fallbackOpt = `fm-opt-${selectedIdx >= 0 ? selectedIdx : 0}`;
+        targetId = allIds.includes(fallbackOpt) ? fallbackOpt : allIds[0];
+      }
     }
 
     if (targetId !== filterMenuFocusedId) {
@@ -993,25 +1140,112 @@ export const AlbumPickerModal = forwardRef<
     isNativeAndroid,
   ]);
 
+  useEffect(() => {
+    if (!showRestoreModal || hasOtherSubDialog) return;
+    const allIds = restoreModalRows.flat();
+    if (allIds.length === 0) return;
+
+    const targetId = allIds.includes(restoreFocusedId)
+      ? restoreFocusedId
+      : restoreModalRows[1]?.[0] ?? allIds[0];
+
+    if (targetId !== restoreFocusedId) {
+      restoreFocusedIdRef.current = targetId;
+      setRestoreFocusedId(targetId);
+      return;
+    }
+
+    const raf = window.requestAnimationFrame(() => {
+      const el = restoreControlRefs.current[targetId];
+      if (!el) return;
+      if (document.activeElement !== el) {
+        el.focus({ preventScroll: true });
+      }
+      if (restorePreserveScrollRef.current !== null) {
+        const savedTop = restorePreserveScrollRef.current;
+        restorePreserveScrollRef.current = null;
+        if (restoreBodyRef.current) {
+          restoreBodyRef.current.scrollTop = savedTop;
+        }
+        return;
+      }
+      el.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+        behavior: isNativeAndroid ? 'auto' : 'smooth',
+      });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [
+    showRestoreModal,
+    hasOtherSubDialog,
+    restoreModalRows,
+    restoreFocusedId,
+    isNativeAndroid,
+  ]);
+
   useImperativeHandle(
     ref,
     () => ({
       moveFocus: (dir) => {
         if (hasOtherSubDialog) return false;
+        if (showRestoreModal) {
+          const rows = restoreModalRows;
+          if (rows.length === 0) return true;
+          const curId = restoreFocusedIdRef.current;
+          let r = -1;
+          let c = -1;
+          for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
+            const colIdx = rows[rowIdx].indexOf(curId);
+            if (colIdx !== -1) {
+              r = rowIdx;
+              c = colIdx;
+              break;
+            }
+          }
+          if (r === -1) {
+            setRestoreFocus(rows[1]?.[0] ?? rows[0][0]);
+            return true;
+          }
+          let nextId: string | null = null;
+          if (dir === 'left') {
+            if (c > 0) nextId = rows[r][c - 1];
+          } else if (dir === 'right') {
+            if (c < rows[r].length - 1) nextId = rows[r][c + 1];
+          } else if (dir === 'down') {
+            if (r < rows.length - 1) {
+              const nextRow = rows[r + 1];
+              nextId = nextRow[Math.min(c, nextRow.length - 1)] ?? null;
+            }
+          } else if (dir === 'up') {
+            if (r > 0) {
+              const prevRow = rows[r - 1];
+              nextId = prevRow[Math.min(c, prevRow.length - 1)] ?? null;
+            }
+          }
+          if (nextId && nextId !== curId) {
+            setRestoreFocus(nextId);
+          }
+          return true;
+        }
         if (openFilterMenu) {
           const rows = filterMenuRows;
           if (rows.length === 0) return true;
           const curId = filterMenuFocusedIdRef.current;
           const r = curId ? rows.findIndex((row) => row.includes(curId)) : -1;
           if (r === -1) {
-            const selectedIdx =
-              openFilterMenu === 'category'
-                ? categoryOptions.findIndex((o) => o.value === browseFilter)
-                : weatherOptions.findIndex((o) => o.value === weatherFilter);
-            const initialId = `fm-opt-${selectedIdx >= 0 ? selectedIdx : 0}`;
-            setFilterMenuFocus(
-              rows.some((row) => row.includes(initialId)) ? initialId : rows[0][0]
-            );
+            if (openFilterMenu === 'sources') {
+              setFilterMenuFocus('fm-opt-all');
+            } else {
+              const selectedIdx =
+                openFilterMenu === 'category'
+                  ? categoryOptions.findIndex((o) => o.value === browseFilter)
+                  : weatherOptions.findIndex((o) => o.value === weatherFilter);
+              const initialId = `fm-opt-${selectedIdx >= 0 ? selectedIdx : 0}`;
+              setFilterMenuFocus(
+                rows.some((row) => row.includes(initialId)) ? initialId : rows[0][0]
+              );
+            }
             return true;
           }
           if (dir === 'down' && r < rows.length - 1) {
@@ -1085,6 +1319,13 @@ export const AlbumPickerModal = forwardRef<
       },
       activateFocused: () => {
         if (hasOtherSubDialog) return false;
+        if (showRestoreModal) {
+          const curId = restoreFocusedIdRef.current;
+          const el = curId ? restoreControlRefs.current[curId] : null;
+          if (!el) return false;
+          el.click();
+          return true;
+        }
         if (openFilterMenu) {
           const curId = filterMenuFocusedIdRef.current;
           const el = curId ? filterMenuControlRefs.current[curId] : null;
@@ -1104,6 +1345,9 @@ export const AlbumPickerModal = forwardRef<
     }),
     [
       hasOtherSubDialog,
+      showRestoreModal,
+      restoreModalRows,
+      setRestoreFocus,
       openFilterMenu,
       filterMenuRows,
       setFilterMenuFocus,
@@ -1201,8 +1445,9 @@ export const AlbumPickerModal = forwardRef<
           })}
         </div>
 
-        {/* Scrollable Section Body */}
-        <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto p-4 pb-6 sm:p-5 sm:pb-6">
+        {/* Scrollable Section Body (inner p-4 sm:p-5 preserves bottom spacing on overflow) */}
+        <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto">
+          <div className="p-4 sm:p-5">
           {sectionTab === 'images' && (
             <div className="space-y-4">
               {/* Compact 3-stop Filter Row */}
@@ -1304,6 +1549,26 @@ export const AlbumPickerModal = forwardRef<
                       : 'Purge Oldest (All)'}
                   </span>
                 </button>
+
+                {removedCuratedCount > 0 && (
+                  <button
+                    ref={setControlRef('ap-restore-deleted')}
+                    type="button"
+                    data-tv-focus={focusedId === 'ap-restore-deleted' ? 'true' : undefined}
+                    onFocus={() => setFocus('ap-restore-deleted')}
+                    onClick={() => {
+                      setFocus('ap-restore-deleted');
+                      setActionCardId(null);
+                      openRestoreDeletedDialog();
+                    }}
+                    className="inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-xl border border-white/15 bg-white/8 px-3.5 text-xs font-medium whitespace-nowrap text-white/90 hover:bg-white/15 sm:text-sm"
+                  >
+                    <RotateCcw size={14} />
+                    <span className="tabular-nums">
+                      Restore Deleted ({removedCuratedCount})
+                    </span>
+                  </button>
+                )}
               </div>
 
               {/* Wallpaper 16:9 Grid (1 focus stop per card; OK opens Set Background / Edit Tags / Delete, Back returns to grid) */}
@@ -1355,39 +1620,49 @@ export const AlbumPickerModal = forwardRef<
                           className="block w-full overflow-hidden rounded-2xl text-left"
                         >
                           <div className="relative aspect-video w-full overflow-hidden bg-black/50">
-                            {!isBroken ? (
-                              inViewAlbumIds[item.id] ||
-                              isSelected ||
-                              item.id === focusedCardId ||
-                              item.id === nextCardId ? (
-                                <img
-                                  src={item.imageUrl}
-                                  alt={item.title}
-                                  loading="lazy"
-                                  decoding="async"
-                                  referrerPolicy="no-referrer"
-                                  onError={() =>
-                                    setBrokenIds((prev) => ({
-                                      ...prev,
-                                      [item.id]: true,
-                                    }))
-                                  }
-                                  style={
-                                    item.cropScale
-                                      ? { transform: `scale(${item.cropScale})` }
-                                      : undefined
-                                  }
-                                  className="h-full w-full object-cover"
-                                />
-                              ) : (
+                            {(() => {
+                              const resolvedCardUrl = resolveWallpaperDisplayUrl(item.imageUrl);
+                              if (isBroken) {
+                                return (
+                                  <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-gradient-to-br from-[#161c28] to-[#0a0d13] p-3 text-center text-white/55">
+                                    <ImageIcon size={20} />
+                                    <span className="line-clamp-1 text-[11px]">{item.title}</span>
+                                  </div>
+                                );
+                              }
+                              if (
+                                resolvedCardUrl &&
+                                (inViewAlbumIds[item.id] ||
+                                  isSelected ||
+                                  item.id === focusedCardId ||
+                                  item.id === nextCardId)
+                              ) {
+                                return (
+                                  <img
+                                    src={resolvedCardUrl}
+                                    alt={item.title}
+                                    loading="lazy"
+                                    decoding="async"
+                                    referrerPolicy="no-referrer"
+                                    onError={() =>
+                                      setBrokenIds((prev) => ({
+                                        ...prev,
+                                        [item.id]: true,
+                                      }))
+                                    }
+                                    style={
+                                      item.cropScale
+                                        ? { transform: `scale(${item.cropScale})` }
+                                        : undefined
+                                    }
+                                    className="h-full w-full object-cover"
+                                  />
+                                );
+                              }
+                              return (
                                 <div className="h-full w-full bg-gradient-to-br from-[#141925] to-[#0a0d13]" />
-                              )
-                            ) : (
-                              <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-gradient-to-br from-[#161c28] to-[#0a0d13] p-3 text-center text-white/55">
-                                <ImageIcon size={20} />
-                                <span className="line-clamp-1 text-[11px]">{item.title}</span>
-                              </div>
-                            )}
+                              );
+                            })()}
 
                             {isSelected && (
                               <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-lg bg-white px-2 py-0.5 text-[10px] font-semibold text-[#07080A] shadow">
@@ -1623,21 +1898,44 @@ export const AlbumPickerModal = forwardRef<
                       Pick curated categories, untagged local/URL items, and named albums
                     </p>
                   </div>
-                  {removedCuratedCount > 0 && (
-                    <button
-                      ref={setControlRef('ap-restore-curated')}
-                      type="button"
-                      data-tv-focus={focusedId === 'ap-restore-curated' ? 'true' : undefined}
-                      onFocus={() => setFocus('ap-restore-curated')}
-                      onClick={() => {
-                        setFocus('ap-sync-weather');
-                        onRestoreCuratedWallpapers();
-                      }}
-                      className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white/90 hover:bg-white/15"
-                    >
-                      Restore Removed ({removedCuratedCount})
-                    </button>
-                  )}
+                  {(() => {
+                    const poolKeys = Object.keys(SLIDESHOW_POOL_LABELS) as SlideshowPoolKey[];
+                    const selectedPoolsCount =
+                      poolKeys.filter((k) => Boolean(slideshowPools[k])).length +
+                      namedAlbums.filter((a) => customAlbumPools[a.key] !== false).length;
+                    const totalPoolsCount = poolKeys.length + namedAlbums.length;
+                    const allPoolsSelected =
+                      totalPoolsCount > 0 && selectedPoolsCount === totalPoolsCount;
+                    return (
+                      <div className="flex items-center gap-2.5">
+                        <span className="tabular-nums text-[11px] text-white/55">
+                          {selectedPoolsCount} of {totalPoolsCount} selected
+                        </span>
+                        <button
+                          ref={setControlRef('ap-pools-select-all')}
+                          type="button"
+                          data-tv-focus={
+                            focusedId === 'ap-pools-select-all' ? 'true' : undefined
+                          }
+                          onFocus={() => setFocus('ap-pools-select-all')}
+                          onClick={() => {
+                            setFocus('ap-pools-select-all');
+                            onSetAllSlideshowPools(
+                              !allPoolsSelected,
+                              namedAlbums.map((a) => a.key)
+                            );
+                          }}
+                          className={`inline-flex min-h-[40px] shrink-0 items-center justify-center whitespace-nowrap rounded-xl px-3.5 text-xs font-semibold transition-colors ${
+                            allPoolsSelected
+                              ? 'bg-white text-[#07080A] hover:bg-white/90'
+                              : 'border border-white/20 bg-white/8 text-white hover:bg-white/15'
+                          }`}
+                        >
+                          {allPoolsSelected ? 'Clear All' : 'Select All'}
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
@@ -2266,90 +2564,46 @@ export const AlbumPickerModal = forwardRef<
                     </button>
                   </div>
 
-                  {/* Search Sources Selector */}
-                  <div className="space-y-1.5 border-t border-white/10 pt-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium text-white/65">
-                        Search Sources
+                  {/* Compact Single-Stop Search Source Filter Button */}
+                  <div className="flex flex-wrap items-center gap-3 border-t border-white/10 pt-3">
+                    <button
+                      ref={(el) => {
+                        sourceFilterBtnRef.current = el;
+                        controlRefs.current['ap-search-filter-sources'] = el;
+                      }}
+                      type="button"
+                      aria-haspopup="dialog"
+                      aria-expanded={openFilterMenu === 'sources'}
+                      aria-label="Filter search sources"
+                      data-tv-focus={
+                        focusedId === 'ap-search-filter-sources' ? 'true' : undefined
+                      }
+                      onFocus={() => setFocus('ap-search-filter-sources')}
+                      onClick={() => {
+                        setFilterMenuFocus('fm-opt-all');
+                        setFocus('ap-search-filter-sources');
+                        setOpenFilterMenu('sources');
+                      }}
+                      className="inline-flex min-h-[42px] shrink-0 items-center justify-between gap-2.5 whitespace-nowrap rounded-xl border border-white/15 bg-[#161B26] px-3.5 text-xs font-medium text-white hover:border-white/30 hover:bg-[#1C2230]"
+                    >
+                      <SlidersHorizontal size={14} className="shrink-0 text-white/70" />
+                      <span className="tabular-nums">
+                        {selectedSearchSources.length === SEARCH_ARCHIVE_SOURCES.length
+                          ? `Filter Sources: All (${SEARCH_ARCHIVE_SOURCES.length})`
+                          : selectedSearchSources.length === 0
+                          ? 'Filter Sources: None Selected'
+                          : selectedSearchSources.length === 1
+                          ? `Filter Sources: ${selectedSearchSources[0]}`
+                          : `Filter Sources: ${selectedSearchSources.length} of ${SEARCH_ARCHIVE_SOURCES.length}`}
                       </span>
-                      <span className="tabular-nums text-[11px] text-white/55">
-                        {selectedSearchSources.length} of {SEARCH_ARCHIVE_SOURCES.length} selected
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {(() => {
-                        const allSourcesSelected =
-                          selectedSearchSources.length === SEARCH_ARCHIVE_SOURCES.length;
-                        return (
-                          <button
-                            ref={setControlRef('ap-search-src-all')}
-                            type="button"
-                            data-tv-focus={
-                              focusedId === 'ap-search-src-all' ? 'true' : undefined
-                            }
-                            onFocus={() => setFocus('ap-search-src-all')}
-                            onClick={() => {
-                              setFocus('ap-search-src-all');
-                              if (searchError) setSearchError(null);
-                              setSelectedSearchSources(
-                                allSourcesSelected
-                                  ? []
-                                  : SEARCH_ARCHIVE_SOURCES.map((s) => s.id)
-                              );
-                            }}
-                            className={`inline-flex min-h-[40px] shrink-0 items-center justify-center whitespace-nowrap rounded-xl px-3.5 text-xs font-semibold transition-colors ${
-                              allSourcesSelected
-                                ? 'bg-white text-[#07080A] hover:bg-white/90'
-                                : 'border border-white/20 bg-white/8 text-white hover:bg-white/15'
-                            }`}
-                          >
-                            {allSourcesSelected ? 'Clear All' : 'All Sources'}
-                          </button>
-                        );
-                      })()}
+                      <ChevronDown size={14} className="shrink-0 text-white/65" />
+                    </button>
 
-                      {SEARCH_ARCHIVE_SOURCES.map((src, idx) => {
-                        const checked = selectedSearchSources.includes(src.id);
-                        const btnId = `ap-search-src-${idx}`;
-                        return (
-                          <button
-                            key={src.id}
-                            ref={setControlRef(btnId)}
-                            type="button"
-                            role="checkbox"
-                            aria-checked={checked}
-                            data-tv-focus={focusedId === btnId ? 'true' : undefined}
-                            onFocus={() => setFocus(btnId)}
-                            onClick={() => {
-                              setFocus(btnId);
-                              if (searchError) setSearchError(null);
-                              setSelectedSearchSources((prev) =>
-                                prev.includes(src.id)
-                                  ? prev.filter((item) => item !== src.id)
-                                  : [...prev, src.id]
-                              );
-                            }}
-                            className={`inline-flex min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border px-3 text-xs font-medium transition-colors ${
-                              checked
-                                ? 'border-white/35 bg-white/12 text-white hover:bg-white/18'
-                                : 'border-white/10 bg-black/25 text-white/55 hover:bg-white/8 hover:text-white/80'
-                            }`}
-                          >
-                            <span
-                              aria-hidden="true"
-                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                                checked
-                                  ? 'border-white bg-white text-[#07080A]'
-                                  : 'border-white/35 bg-transparent'
-                              }`}
-                            >
-                              {checked && <Check size={11} strokeWidth={3} />}
-                            </span>
-                            <span>{src.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <span className="min-w-0 flex-1 truncate text-[11px] text-white/55">
+                      {selectedSearchSources.length === 0
+                        ? 'Select at least one public archive to search'
+                        : selectedSearchSources.join(' · ')}
+                    </span>
                   </div>
 
                   {/* Destination Album & Weather Tags */}
@@ -2526,12 +2780,15 @@ export const AlbumPickerModal = forwardRef<
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                       {searchResults.map((item) => {
                         const ticked = Boolean(selectedSearchIds[item.id]);
+                        const resolvedPreview = resolveWallpaperDisplayUrl(item.previewUrl);
+                        const resolvedFull = resolveWallpaperDisplayUrl(item.imageUrl);
                         const useFallbackSrc =
                           Boolean(fallbackPreviewIds[item.id]) &&
-                          item.imageUrl !== item.previewUrl;
+                          Boolean(resolvedFull) &&
+                          resolvedFull !== resolvedPreview;
                         const activeSrc = useFallbackSrc
-                          ? item.imageUrl
-                          : item.previewUrl;
+                          ? resolvedFull
+                          : resolvedPreview || resolvedFull;
                         const isBroken = Boolean(brokenSearchIds[item.id]);
                         const cardFocusId = `ap-search-card-${item.id}`;
                         return (
@@ -2554,7 +2811,7 @@ export const AlbumPickerModal = forwardRef<
                             }`}
                           >
                             <div className="relative aspect-video w-full overflow-hidden bg-gradient-to-br from-[#131926] to-[#080A0F]">
-                              {!isBroken ? (
+                              {!isBroken && activeSrc ? (
                                 <img
                                   src={activeSrc}
                                   alt={item.title}
@@ -2564,8 +2821,8 @@ export const AlbumPickerModal = forwardRef<
                                   onError={() => {
                                     if (
                                       !useFallbackSrc &&
-                                      item.imageUrl &&
-                                      item.imageUrl !== item.previewUrl
+                                      resolvedFull &&
+                                      resolvedFull !== resolvedPreview
                                     ) {
                                       setFallbackPreviewIds((prev) => ({
                                         ...prev,
@@ -2663,21 +2920,26 @@ export const AlbumPickerModal = forwardRef<
               </div>
             );
           })()}
+          </div>
         </div>
       </div>
 
-      {/* Category & Weather Filter Dropdown Sub-Dialogs (OK-openable & D-pad navigable) */}
+      {/* Category, Weather & Search Source Filter Popover Sub-Dialogs */}
       {openFilterMenu && (
         <div
             onClick={() => {
               const trigger =
                 openFilterMenu === 'category'
                   ? categoryBtnRef.current
-                  : weatherBtnRef.current;
+                  : openFilterMenu === 'weather'
+                  ? weatherBtnRef.current
+                  : sourceFilterBtnRef.current;
               const targetFocusId =
                 openFilterMenu === 'category'
                   ? 'ap-filter-category'
-                  : 'ap-filter-weather';
+                  : openFilterMenu === 'weather'
+                  ? 'ap-filter-weather'
+                  : 'ap-search-filter-sources';
               setFilterMenuFocus(null);
               setOpenFilterMenu(null);
               setFocus(targetFocusId);
@@ -2689,7 +2951,9 @@ export const AlbumPickerModal = forwardRef<
             aria-label={
               openFilterMenu === 'category'
                 ? 'Select Album Category'
-                : 'Select Weather Filter'
+                : openFilterMenu === 'weather'
+                ? 'Select Weather Filter'
+                : 'Filter Search Sources'
             }
             data-react-focus-managed="true"
           >
@@ -2698,11 +2962,20 @@ export const AlbumPickerModal = forwardRef<
               className="tv-surface flex max-h-[80vh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-white/20 bg-[#111520]/95 shadow-2xl backdrop-blur-2xl"
             >
               <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-5 py-4">
-                <h3 className="font-display text-sm font-semibold text-white sm:text-base">
-                  {openFilterMenu === 'category'
-                    ? 'Filter by Category'
-                    : 'Filter by Weather'}
-                </h3>
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-display truncate text-sm font-semibold text-white sm:text-base">
+                    {openFilterMenu === 'category'
+                      ? 'Filter by Category'
+                      : openFilterMenu === 'weather'
+                      ? 'Filter by Weather'
+                      : 'Filter by Search Source'}
+                  </h3>
+                  {openFilterMenu === 'sources' && (
+                    <p className="mt-0.5 tabular-nums text-[11px] text-white/60">
+                      {selectedSearchSources.length} of {SEARCH_ARCHIVE_SOURCES.length} archives active
+                    </p>
+                  )}
+                </div>
                 <button
                   ref={setFilterMenuControlRef('fm-close')}
                   type="button"
@@ -2713,11 +2986,15 @@ export const AlbumPickerModal = forwardRef<
                     const trigger =
                       openFilterMenu === 'category'
                         ? categoryBtnRef.current
-                        : weatherBtnRef.current;
+                        : openFilterMenu === 'weather'
+                        ? weatherBtnRef.current
+                        : sourceFilterBtnRef.current;
                     const targetFocusId =
                       openFilterMenu === 'category'
                         ? 'ap-filter-category'
-                        : 'ap-filter-weather';
+                        : openFilterMenu === 'weather'
+                        ? 'ap-filter-weather'
+                        : 'ap-search-filter-sources';
                     setFilterMenuFocus(null);
                     setOpenFilterMenu(null);
                     setFocus(targetFocusId);
@@ -2731,7 +3008,135 @@ export const AlbumPickerModal = forwardRef<
               </div>
 
               <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-3.5 sm:p-4">
-                {openFilterMenu === 'category'
+                {openFilterMenu === 'sources' ? (
+                  <>
+                    {(() => {
+                      const allSourcesOn =
+                        selectedSearchSources.length === SEARCH_ARCHIVE_SOURCES.length;
+                      return (
+                        <button
+                          ref={setFilterMenuControlRef('fm-opt-all')}
+                          type="button"
+                          data-autofocus="true"
+                          data-tv-focus={
+                            filterMenuFocusedId === 'fm-opt-all' ? 'true' : undefined
+                          }
+                          onFocus={() => setFilterMenuFocus('fm-opt-all')}
+                          onClick={() => {
+                            if (searchError) setSearchError(null);
+                            setSelectedSearchSources(
+                              allSourcesOn ? [] : SEARCH_ARCHIVE_SOURCES.map((s) => s.id)
+                            );
+                          }}
+                          className={`flex min-h-[42px] w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-left text-xs font-semibold transition-colors sm:text-sm ${
+                            allSourcesOn
+                              ? 'bg-white text-[#07080A]'
+                              : 'border border-white/15 bg-white/8 text-white hover:bg-white/14'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <span
+                              aria-hidden="true"
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                                allSourcesOn
+                                  ? 'border-[#07080A] bg-[#07080A]'
+                                  : 'border-white/45 bg-transparent'
+                              }`}
+                            >
+                              {allSourcesOn && (
+                                <span className="h-1.5 w-1.5 rounded-full bg-white" />
+                              )}
+                            </span>
+                            <span>{allSourcesOn ? 'Clear All Sources' : 'Select All Sources'}</span>
+                          </span>
+                          <span
+                            className={`tabular-nums text-xs ${
+                              allSourcesOn ? 'text-[#07080A]/75' : 'text-white/55'
+                            }`}
+                          >
+                            {selectedSearchSources.length}/{SEARCH_ARCHIVE_SOURCES.length}
+                          </span>
+                        </button>
+                      );
+                    })()}
+
+                    <div className="my-1 border-t border-white/10" />
+
+                    {SEARCH_ARCHIVE_SOURCES.map((src, idx) => {
+                      const selected = selectedSearchSources.includes(src.id);
+                      const controlId = `fm-opt-${idx}`;
+                      return (
+                        <button
+                          ref={setFilterMenuControlRef(controlId)}
+                          key={src.id}
+                          type="button"
+                          role="menuitemcheckbox"
+                          aria-checked={selected}
+                          data-tv-focus={
+                            filterMenuFocusedId === controlId ? 'true' : undefined
+                          }
+                          onFocus={() => setFilterMenuFocus(controlId)}
+                          onClick={() => {
+                            if (searchError) setSearchError(null);
+                            setSelectedSearchSources((prev) =>
+                              prev.includes(src.id)
+                                ? prev.filter((item) => item !== src.id)
+                                : [...prev, src.id]
+                            );
+                          }}
+                          className={`flex min-h-[42px] w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-left text-xs transition-colors sm:text-sm ${
+                            selected
+                              ? 'bg-white/14 font-medium text-white ring-1 ring-white/25'
+                              : 'bg-white/5 text-white/65 hover:bg-white/10 hover:text-white'
+                          }`}
+                        >
+                          <span className="flex min-w-0 flex-1 items-center gap-2.5 truncate">
+                            <span
+                              aria-hidden="true"
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                                selected
+                                  ? 'border-white bg-white'
+                                  : 'border-white/35 bg-transparent'
+                              }`}
+                            >
+                              {selected && (
+                                <span className="h-1.5 w-1.5 rounded-full bg-[#07080A]" />
+                              )}
+                            </span>
+                            <span className="truncate">{src.label}</span>
+                          </span>
+                          <span
+                            className={`shrink-0 text-[11px] ${
+                              selected ? 'text-white/85' : 'text-white/40'
+                            }`}
+                          >
+                            {selected ? 'Active' : 'Off'}
+                          </span>
+                        </button>
+                      );
+                    })}
+
+                    <div className="pt-2">
+                      <button
+                        ref={setFilterMenuControlRef('fm-done')}
+                        type="button"
+                        data-tv-focus={filterMenuFocusedId === 'fm-done' ? 'true' : undefined}
+                        onFocus={() => setFilterMenuFocus('fm-done')}
+                        onClick={() => {
+                          setFilterMenuFocus(null);
+                          setOpenFilterMenu(null);
+                          setFocus('ap-search-filter-sources');
+                          requestAnimationFrame(() =>
+                            sourceFilterBtnRef.current?.focus({ preventScroll: true })
+                          );
+                        }}
+                        className="flex min-h-[42px] w-full items-center justify-center rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90 sm:text-sm"
+                      >
+                        Done
+                      </button>
+                    </div>
+                  </>
+                ) : openFilterMenu === 'category'
                   ? categoryOptions.map((opt, idx) => {
                       const selected = browseFilter === opt.value;
                       const controlId = `fm-opt-${idx}`;
@@ -2832,17 +3237,24 @@ export const AlbumPickerModal = forwardRef<
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
               <div className="w-full shrink-0 overflow-hidden rounded-2xl border border-white/15 bg-black/50 sm:w-48">
                 <div className="aspect-video w-full overflow-hidden">
-                  <img
-                    src={editingWallpaper.imageUrl}
-                    alt={editingWallpaper.title}
-                    referrerPolicy="no-referrer"
-                    style={
-                      editingWallpaper.cropScale
-                        ? { transform: `scale(${editingWallpaper.cropScale})` }
-                        : undefined
-                    }
-                    className="h-full w-full object-cover"
-                  />
+                  {(() => {
+                    const editingDisplayUrl = resolveWallpaperDisplayUrl(editingWallpaper.imageUrl);
+                    return editingDisplayUrl ? (
+                      <img
+                        src={editingDisplayUrl}
+                        alt={editingWallpaper.title}
+                        referrerPolicy="no-referrer"
+                        style={
+                          editingWallpaper.cropScale
+                            ? { transform: `scale(${editingWallpaper.cropScale})` }
+                            : undefined
+                        }
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="h-full w-full bg-gradient-to-br from-[#141925] to-[#0a0d13]" />
+                    );
+                  })()}
                 </div>
                 <div className="px-2.5 py-2">
                   <p className="truncate text-xs font-semibold text-white">
@@ -3121,10 +3533,27 @@ export const AlbumPickerModal = forwardRef<
             void runImageSearch(receivedQuery, receivedSources);
           }}
           onReceiveBatchItems={(items, receivedAlbum, receivedTags) => {
+            const safeItems = items.filter(
+              (item) =>
+                !isExplicitOrUnsafeCandidate({
+                  title: item.title,
+                  url: item.url,
+                  sourceUrl: item.sourceUrl,
+                  creator: item.creator,
+                })
+            );
+            if (safeItems.length === 0) {
+              setSearchError(
+                'No matching landscape HD images were imported from that selection.'
+              );
+              setFocus('ap-search-input');
+              setSectionTab('search');
+              return;
+            }
             const cleanAlbum = normalizeAlbumName(receivedAlbum ?? searchAlbumInput);
             const albumKey = getAlbumPoolKey(cleanAlbum);
             onAddCustomUrlBatch(
-              items,
+              safeItems,
               cleanAlbum || undefined,
               receivedTags ?? searchWeatherTags
             );
@@ -3151,6 +3580,238 @@ export const AlbumPickerModal = forwardRef<
             });
           }}
         />
+      )}
+      {showRestoreModal && (
+        <div
+          onClick={() => {
+            setShowRestoreModal(false);
+            setFocus(
+              restorableWallpapers.length > 0 ? 'ap-restore-deleted' : 'ap-purge-oldest'
+            );
+          }}
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Restore Deleted Images"
+          data-react-focus-managed="true"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="tv-surface flex max-h-[84vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-white/20 bg-[#10141E]/96 shadow-2xl backdrop-blur-2xl"
+          >
+            <div className="flex shrink-0 items-center justify-between gap-4 border-b border-white/10 px-5 py-3.5 sm:px-6">
+              <div className="min-w-0 flex-1">
+                <h3 className="font-display truncate text-base font-semibold text-white">
+                  Restore Deleted Images
+                </h3>
+                <p className="mt-0.5 truncate text-xs text-white/60 tabular-nums">
+                  {restorableWallpapers.length} deleted available · {tickedRestoreIds.length} ticked to restore
+                </p>
+              </div>
+              <button
+                ref={setRestoreControlRef('restore-close')}
+                type="button"
+                data-tv-focus={restoreFocusedId === 'restore-close' ? 'true' : undefined}
+                onFocus={() => setRestoreFocus('restore-close')}
+                onClick={() => {
+                  setShowRestoreModal(false);
+                  setFocus(
+                    restorableWallpapers.length > 0 ? 'ap-restore-deleted' : 'ap-purge-oldest'
+                  );
+                }}
+                aria-label="Close Restore Deleted"
+                className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-white/10 px-5 py-3 sm:px-6">
+              <div className="flex flex-wrap items-center gap-2">
+                {(() => {
+                  const allTicked =
+                    restorableWallpapers.length > 0 &&
+                    tickedRestoreIds.length === restorableWallpapers.length;
+                  return (
+                    <button
+                      ref={setRestoreControlRef('restore-select-all')}
+                      type="button"
+                      data-tv-focus={
+                        restoreFocusedId === 'restore-select-all' ? 'true' : undefined
+                      }
+                      onFocus={() => setRestoreFocus('restore-select-all')}
+                      onClick={() => {
+                        setRestoreFocus('restore-select-all');
+                        if (allTicked) {
+                          setSelectedRestoreIds({});
+                        } else {
+                          const next: Record<string, boolean> = {};
+                          for (const item of restorableWallpapers) {
+                            next[item.id] = true;
+                          }
+                          setSelectedRestoreIds(next);
+                        }
+                      }}
+                      className={`inline-flex min-h-[40px] shrink-0 items-center justify-center whitespace-nowrap rounded-xl px-3.5 text-xs font-semibold transition-colors ${
+                        allTicked
+                          ? 'bg-white text-[#07080A] hover:bg-white/90'
+                          : 'border border-white/20 bg-white/8 text-white hover:bg-white/15'
+                      }`}
+                    >
+                      {allTicked ? 'Clear Ticks' : 'Select All'}
+                    </button>
+                  );
+                })()}
+
+                <button
+                  ref={setRestoreControlRef('restore-clear-unticked')}
+                  type="button"
+                  disabled={untickedRestoreIds.length === 0}
+                  data-tv-focus={
+                    restoreFocusedId === 'restore-clear-unticked' ? 'true' : undefined
+                  }
+                  onFocus={() => setRestoreFocus('restore-clear-unticked')}
+                  onClick={() => {
+                    if (untickedRestoreIds.length === 0) return;
+                    const clearCount = untickedRestoreIds.length;
+                    const remainingTickedCount = tickedRestoreIds.length;
+                    onClearUntickedRestorable(untickedRestoreIds);
+                    if (remainingTickedCount === 0 || clearCount >= restorableWallpapers.length) {
+                      setShowRestoreModal(false);
+                      setFocus('ap-purge-oldest');
+                    } else {
+                      setRestoreFocus('restore-confirm');
+                    }
+                  }}
+                  className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-red-400/30 bg-red-500/12 px-3.5 text-xs font-medium text-red-100 hover:bg-red-500/22 disabled:opacity-40"
+                >
+                  <Trash2 size={13} className="text-red-400" />
+                  <span className="tabular-nums">
+                    Clear Unticked ({untickedRestoreIds.length})
+                  </span>
+                </button>
+
+                <button
+                  ref={setRestoreControlRef('restore-confirm')}
+                  type="button"
+                  disabled={tickedRestoreIds.length === 0}
+                  data-tv-focus={
+                    restoreFocusedId === 'restore-confirm' ? 'true' : undefined
+                  }
+                  onFocus={() => setRestoreFocus('restore-confirm')}
+                  onClick={() => {
+                    if (tickedRestoreIds.length === 0) return;
+                    const remainingCount = restorableWallpapers.length - tickedRestoreIds.length;
+                    onRestoreSelectedWallpapers(tickedRestoreIds);
+                    setSelectedRestoreIds({});
+                    setShowRestoreModal(false);
+                    setFocus(remainingCount > 0 ? 'ap-restore-deleted' : 'ap-purge-oldest');
+                  }}
+                  className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90 disabled:opacity-40"
+                >
+                  <RotateCcw size={13} />
+                  <span className="tabular-nums">
+                    Restore Selected ({tickedRestoreIds.length})
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div
+              ref={restoreBodyRef}
+              className="min-h-0 flex-1 overflow-y-auto p-4 pb-6 sm:p-5 sm:pb-6"
+            >
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+                {restorableWallpapers.map((item) => {
+                  const checked = Boolean(selectedRestoreIds[item.id]);
+                  const isBroken = Boolean(brokenRestoreIds[item.id]);
+                  const cardControlId = `restore-card-${item.id}`;
+                  const catLabel = item.category
+                    ? CURATED_CATEGORY_LABELS[item.category]
+                    : 'Archive';
+                  return (
+                    <button
+                      key={item.id}
+                      ref={setRestoreControlRef(cardControlId)}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={checked}
+                      data-tv-focus={
+                        restoreFocusedId === cardControlId ? 'true' : undefined
+                      }
+                      onFocus={() => setRestoreFocus(cardControlId)}
+                      onClick={() => {
+                        restorePreserveScrollRef.current =
+                          restoreBodyRef.current?.scrollTop ?? null;
+                        setRestoreFocus(cardControlId);
+                        setSelectedRestoreIds((prev) => ({
+                          ...prev,
+                          [item.id]: !prev[item.id],
+                        }));
+                      }}
+                      className={`group overflow-hidden rounded-2xl border text-left transition-all ${
+                        checked
+                          ? 'border-white ring-2 ring-white/60'
+                          : 'border-white/15 hover:border-white/35'
+                      }`}
+                    >
+                      <div className="relative aspect-video w-full overflow-hidden bg-black/50">
+                        {(() => {
+                          const resolvedRestoreUrl = resolveWallpaperDisplayUrl(item.imageUrl);
+                          return !isBroken && resolvedRestoreUrl ? (
+                            <img
+                              src={resolvedRestoreUrl}
+                              alt={item.title}
+                              loading="lazy"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setBrokenRestoreIds((prev) => ({
+                                  ...prev,
+                                  [item.id]: true,
+                                }))
+                              }
+                              style={
+                                item.cropScale
+                                  ? { transform: `scale(${item.cropScale})` }
+                                  : undefined
+                              }
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-gradient-to-br from-[#161c28] to-[#0a0d13] p-3 text-center text-white/55">
+                              <ImageIcon size={20} />
+                              <span className="line-clamp-1 text-[11px]">{item.title}</span>
+                            </div>
+                          );
+                        })()}
+
+                        <span
+                          aria-hidden="true"
+                          className={`absolute top-2 right-2 flex h-6 w-6 items-center justify-center rounded-lg border shadow ${
+                            checked
+                              ? 'border-white bg-white text-[#07080A]'
+                              : 'border-white/45 bg-black/60 text-transparent'
+                          }`}
+                        >
+                          <Check size={14} strokeWidth={3} />
+                        </span>
+                      </div>
+                      <div className="bg-black/65 px-3 py-2">
+                        <p className="truncate text-xs font-medium text-white sm:text-sm">
+                          {item.title}
+                        </p>
+                        <p className="truncate text-[11px] text-white/60">
+                          {catLabel} · {item.creator}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

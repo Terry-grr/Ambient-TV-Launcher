@@ -55,6 +55,10 @@ import {
   normalizeSafeHttpsFeedUrl,
   parseGithubRepoSlug,
 } from '../utils/urlValidation';
+import {
+  resolveWallpaperDisplayUrl,
+  subscribePolyHavenCrops,
+} from '../utils/albumStorage';
 import { QrPasteModal } from './QrPasteModal';
 
 export type FullSettingsTab = 'display' | 'weather' | 'albums' | 'apps' | 'github';
@@ -157,6 +161,12 @@ export const FullSettingsModal = forwardRef<
     ref
   ) => {
     const installedVersion = import.meta.env.VITE_APP_VERSION || '0.0.1';
+    const [, setCropRevision] = useState(0);
+    useEffect(() => {
+      return subscribePolyHavenCrops(() => {
+        setCropRevision((n) => n + 1);
+      });
+    }, []);
 
     const [focusedId, setFocusedId] = useState<string>(() => `fs-tab-${tab}`);
     const focusedIdRef = useRef<string>(focusedId);
@@ -490,6 +500,14 @@ export const FullSettingsModal = forwardRef<
           top: 0,
           behavior: isNativeAndroid ? 'auto' : 'smooth',
         });
+      } else if (
+        navigationRows.length > 2 &&
+        navigationRows[navigationRows.length - 1]?.includes(targetId)
+      ) {
+        bodyRef.current?.scrollTo({
+          top: bodyRef.current.scrollHeight,
+          behavior: isNativeAndroid ? 'auto' : 'smooth',
+        });
       } else {
         el.scrollIntoView({
           block: 'nearest',
@@ -621,7 +639,7 @@ export const FullSettingsModal = forwardRef<
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 px-4 pt-[7vh] pb-[7vh] backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label="Full Launcher Settings"
@@ -698,8 +716,9 @@ export const FullSettingsModal = forwardRef<
           })}
         </div>
 
-        {/* Tab Body */}
-        <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto p-4 pb-6 sm:p-5 sm:pb-6">
+        {/* Tab Body (inner p-4 sm:p-5 guarantees equal bottom spacing across overflow scroll) */}
+        <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto">
+          <div className="p-4 sm:p-5">
           {tab === 'display' && (
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/[0.04] p-3">
@@ -1131,21 +1150,27 @@ export const FullSettingsModal = forwardRef<
             </div>
           )}
 
-          {tab === 'albums' && (
+          {tab === 'albums' && (() => {
+            const activeDisplayUrl = resolveWallpaperDisplayUrl(activeWallpaper.imageUrl);
+            return (
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center gap-3.5 rounded-2xl border border-white/12 bg-black/40 p-3 sm:flex-nowrap">
                 <div className="aspect-video w-36 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-black/50 sm:w-44">
-                  <img
-                    src={activeWallpaper.imageUrl}
-                    alt={activeWallpaper.title}
-                    referrerPolicy="no-referrer"
-                    style={
-                      activeWallpaper.cropScale
-                        ? { transform: `scale(${activeWallpaper.cropScale})` }
-                        : undefined
-                    }
-                    className="h-full w-full object-cover"
-                  />
+                  {activeDisplayUrl ? (
+                    <img
+                      src={activeDisplayUrl}
+                      alt={activeWallpaper.title}
+                      referrerPolicy="no-referrer"
+                      style={
+                        activeWallpaper.cropScale
+                          ? { transform: `scale(${activeWallpaper.cropScale})` }
+                          : undefined
+                      }
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="h-full w-full bg-gradient-to-br from-[#141925] to-[#0a0d13]" />
+                  )}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-[11px] font-medium text-white/50">
@@ -1212,7 +1237,8 @@ export const FullSettingsModal = forwardRef<
                 </button>
               </div>
             </div>
-          )}
+          );
+          })()}
 
           {tab === 'apps' && (
             <div className="space-y-2.5">
@@ -1297,7 +1323,7 @@ export const FullSettingsModal = forwardRef<
           )}
 
           {tab === 'github' && (
-            <div className="space-y-2.5 pb-1">
+            <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/[0.04] p-3">
                 <div className="flex min-w-0 flex-1 items-center gap-3">
                   <img
@@ -1606,22 +1632,9 @@ export const FullSettingsModal = forwardRef<
                   </div>
                 </div>
               )}
-
-              <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 text-xs leading-relaxed text-white/65">
-                <div className="font-semibold text-white/85">
-                  Private Build → Public Release Setup
-                </div>
-                <p className="mt-1">
-                  In your private repo settings, set variables{' '}
-                  <code>APP_MAJOR_MINOR</code> (e.g. <code>0.0</code>),{' '}
-                  <code>BUILD_PATCH_OFFSET</code> (e.g. <code>0</code>), and{' '}
-                  <code>PUBLIC_RELEASE_REPO</code> (<code>owner/repo</code>), plus
-                  secret <code>PUBLIC_REPO_TOKEN</code>. Version computes as{' '}
-                  <code>MAJOR_MINOR.(run_number - OFFSET)</code>.
-                </p>
-              </div>
             </div>
           )}
+          </div>
         </div>
       </div>
 

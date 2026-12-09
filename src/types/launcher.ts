@@ -208,6 +208,7 @@ export interface LauncherSettings {
   syncBackgroundToWeather: boolean;
   wallpaperWeatherTags: Record<string, WeatherTag[]>;
   hiddenWallpaperIds: string[];
+  dismissedRestoreIds?: string[];
   publicReleaseRepo: string;
   activeInput: string;
   wifiEnabled: boolean;

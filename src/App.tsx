@@ -12,6 +12,7 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_SLIDESHOW_POOLS,
   DEFAULT_TV_INPUTS,
+  SLIDESHOW_POOL_LABELS,
 } from './data/defaults';
 import {
   AnimationQuality,
@@ -31,11 +32,15 @@ import {
 } from './types/launcher';
 import {
   clearLocalAlbumPhotos,
+  deletePolyHavenCrop,
+  ensurePolyHavenCropResolved,
   getAlbumPoolKey,
+  hydratePolyHavenCrops,
   loadLocalAlbumWallpapers,
   LocalAlbumUploadMeta,
   normalizeAlbumName,
   removeLocalAlbumPhoto,
+  resolveWallpaperDisplayUrl,
   sanitizeWallpaperText,
   saveLocalAlbumFiles,
   updateLocalAlbumMetadata,
@@ -46,10 +51,16 @@ import {
   resolveDeviceLocation,
 } from './services/weatherService';
 import {
+  clearDeviceImageCaches,
   filterWallpapersByWeather,
   getEffectiveWeatherTags,
+  getPurgedRemoteCatalogItems,
+  isBuiltinCuratedWallpaperId,
   loadMergedCuratedCatalog,
+  purgeRemoteCatalogItems,
   refreshOpenArchiveCatalog,
+  removePurgedRemoteCatalogItems,
+  restoreSelectedRemoteCatalogItems,
   toggleItemWeatherTag,
 } from './services/wallpaperCatalogService';
 import {
@@ -85,6 +96,14 @@ import {
   parseGithubRepoSlug,
   sanitizeWallpaperImageUrl,
 } from './utils/urlValidation';
+import {
+  extractPolyHavenSlug,
+  isPolyHavenCropRef,
+  isPolyHavenSphereRenderUrl,
+  isPolyHavenTonemappedUrl,
+  makePolyHavenCropRef,
+  parsePolyHavenCropSlug,
+} from './utils/equirectCrop';
 import { BackdropCanvas } from './components/BackdropCanvas';
 import { FerrofluidAura } from './components/FerrofluidAura';
 import { AppTile } from './components/AppTile';
@@ -505,6 +524,9 @@ export default function App() {
       hiddenWallpaperIds: Array.isArray(stored.hiddenWallpaperIds)
         ? stored.hiddenWallpaperIds.filter((id): id is string => typeof id === 'string')
         : [],
+      dismissedRestoreIds: Array.isArray(stored.dismissedRestoreIds)
+        ? stored.dismissedRestoreIds.filter((id): id is string => typeof id === 'string')
+        : [],
       lockedWallpaperIds: Array.isArray(stored.lockedWallpaperIds)
         ? stored.lockedWallpaperIds.filter((id): id is string => typeof id === 'string')
         : [],
@@ -559,14 +581,22 @@ export default function App() {
     loadMergedCuratedCatalog()
   );
   const [refreshingCatalog, setRefreshingCatalog] = useState(false);
+  const [purgedRemoteItems, setPurgedRemoteItems] = useState<WallpaperItem[]>(() =>
+    getPurgedRemoteCatalogItems()
+  );
   const [localWallpapers, setLocalWallpapers] = useState<WallpaperItem[]>([]);
   const [customUrlWallpapers, setCustomUrlWallpapers] = useState<WallpaperItem[]>(() =>
     readJsonStorage<WallpaperItem[]>(STORAGE_KEYS.customUrls, []).filter((item) => {
       if (!item?.id || !item?.imageUrl) return false;
+      if (isPolyHavenSphereRenderUrl(item.imageUrl)) return false;
       const safeImg = sanitizeWallpaperImageUrl(item.imageUrl);
       if (!safeImg) return false;
       item.imageUrl = safeImg;
-      item.sourceUrl = isSafeHttpUrl(item.sourceUrl) ? item.sourceUrl : safeImg;
+      item.sourceUrl = isSafeHttpUrl(item.sourceUrl)
+        ? item.sourceUrl
+        : isSafeHttpUrl(safeImg)
+        ? safeImg
+        : '';
       const cleanAlbum = normalizeAlbumName(item.album);
       if (cleanAlbum) {
         item.album = cleanAlbum;
@@ -584,15 +614,37 @@ export default function App() {
   });
   const [brokenImageIds, setBrokenImageIds] = useState<Record<string, boolean>>({});
 
-  // Load local album blobs from IndexedDB on mount
+  // Load local album blobs and cropped panorama blobs from IndexedDB on mount
   useEffect(() => {
     let active = true;
     void loadLocalAlbumWallpapers().then((loaded) => {
       if (active) setLocalWallpapers(loaded);
     });
+    void hydratePolyHavenCrops().then(async () => {
+      if (!active) return;
+      const missingSlugs: string[] = [];
+      const seen = new Set<string>();
+      for (const item of [...curatedWallpapers, ...customUrlWallpapers]) {
+        if (
+          isPolyHavenCropRef(item.imageUrl) &&
+          !resolveWallpaperDisplayUrl(item.imageUrl)
+        ) {
+          const slug = parsePolyHavenCropSlug(item.imageUrl);
+          if (slug && !seen.has(slug)) {
+            seen.add(slug);
+            missingSlugs.push(slug);
+          }
+        }
+      }
+      for (const slug of missingSlugs.slice(0, 4)) {
+        if (!active) break;
+        await ensurePolyHavenCropResolved(slug);
+      }
+    });
     return () => {
       active = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const hiddenWallpaperSet = useMemo(
@@ -610,11 +662,33 @@ export default function App() {
     [visibleCuratedWallpapers, localWallpapers, customUrlWallpapers]
   );
 
+  const restorableWallpapers = useMemo(() => {
+    const dismissedSet = new Set(settings.dismissedRestoreIds ?? []);
+    const hiddenBuiltin = curatedWallpapers.filter(
+      (w) => hiddenWallpaperSet.has(w.id) && !dismissedSet.has(w.id)
+    );
+    const seen = new Set(hiddenBuiltin.map((w) => w.id));
+    const merged = [...hiddenBuiltin];
+    for (const item of purgedRemoteItems) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        merged.push(item);
+      }
+    }
+    return merged;
+  }, [
+    curatedWallpapers,
+    hiddenWallpaperSet,
+    settings.dismissedRestoreIds,
+    purgedRemoteItems,
+  ]);
+
   const handleRefreshCatalog = useCallback(async (category?: CuratedCategory) => {
     setRefreshingCatalog(true);
     try {
       const updated = await refreshOpenArchiveCatalog(category);
       setCuratedWallpapers(updated);
+      setPurgedRemoteItems(getPurgedRemoteCatalogItems());
     } finally {
       setRefreshingCatalog(false);
     }
@@ -2763,7 +2837,8 @@ export default function App() {
           activePoolCount={activeSlideshowPool.length}
           usedWeatherFallback={usedWeatherFallback}
           refreshingCatalog={refreshingCatalog}
-          removedCuratedCount={settings.hiddenWallpaperIds.length}
+          removedCuratedCount={restorableWallpapers.length}
+          restorableWallpapers={restorableWallpapers}
           lockedWallpaperIds={settings.lockedWallpaperIds}
           isNativeAndroid={isNativeAndroid}
           onToggleLockWallpaper={(id) =>
@@ -2774,29 +2849,43 @@ export default function App() {
                 : [...s.lockedWallpaperIds, id],
             }))
           }
-          onPurgeOldestWallpapers={(category) =>
-            setSettings((s) => {
-              const lockedSet = new Set(s.lockedWallpaperIds);
-              const hiddenSet = new Set(s.hiddenWallpaperIds);
-              const candidates = curatedWallpapers.filter((w) => {
-                if (w.sourceType !== 'curated') return false;
-                if (hiddenSet.has(w.id)) return false;
-                if (w.id === activeWallpaper.id) return false;
-                if (lockedSet.has(w.id)) return false;
-                if (category && w.category !== category) return false;
-                return true;
-              });
-              const toPurge = candidates.slice(0, 25);
-              if (toPurge.length === 0) return s;
-              const purgeIds = new Set(toPurge.map((w) => w.id));
-              return {
-                ...s,
-                hiddenWallpaperIds: Array.from(
-                  new Set([...s.hiddenWallpaperIds, ...purgeIds])
-                ),
-              };
-            })
-          }
+          onPurgeOldestWallpapers={(category) => {
+            const lockedSet = new Set(settings.lockedWallpaperIds);
+            const candidates = visibleCuratedWallpapers.filter((w) => {
+              if (w.sourceType !== 'curated') return false;
+              if (w.id === activeWallpaper.id) return false;
+              if (lockedSet.has(w.id)) return false;
+              if (category && w.category !== category) return false;
+              return true;
+            });
+            const toPurge = candidates.slice(0, 25);
+            if (toPurge.length > 0) {
+              const builtinIds = toPurge
+                .filter((w) => isBuiltinCuratedWallpaperId(w.id))
+                .map((w) => w.id);
+              const remoteItems = toPurge.filter(
+                (w) => !isBuiltinCuratedWallpaperId(w.id)
+              );
+              if (builtinIds.length > 0) {
+                const builtinSet = new Set(builtinIds);
+                setSettings((s) => ({
+                  ...s,
+                  hiddenWallpaperIds: Array.from(
+                    new Set([...s.hiddenWallpaperIds, ...builtinIds])
+                  ),
+                  dismissedRestoreIds: (s.dismissedRestoreIds ?? []).filter(
+                    (id) => !builtinSet.has(id)
+                  ),
+                }));
+              }
+              if (remoteItems.length > 0) {
+                const updatedCatalog = purgeRemoteCatalogItems(remoteItems);
+                setCuratedWallpapers(updatedCatalog);
+                setPurgedRemoteItems(getPurgedRemoteCatalogItems());
+              }
+            }
+            void clearDeviceImageCaches();
+          }}
           onToggleSlideshowPool={(poolKey: SlideshowPoolKey) =>
             setSettings((s) => ({
               ...s,
@@ -2815,6 +2904,23 @@ export default function App() {
               },
             }))
           }
+          onSetAllSlideshowPools={(enabled, albumKeys) =>
+            setSettings((s) => {
+              const nextPools = { ...s.slideshowPools };
+              (Object.keys(SLIDESHOW_POOL_LABELS) as SlideshowPoolKey[]).forEach((k) => {
+                nextPools[k] = enabled;
+              });
+              const nextCustomAlbums = { ...s.customAlbumPools };
+              albumKeys.forEach((ak) => {
+                nextCustomAlbums[ak] = enabled;
+              });
+              return {
+                ...s,
+                slideshowPools: nextPools,
+                customAlbumPools: nextCustomAlbums,
+              };
+            })
+          }
           onToggleSyncWeather={() =>
             setSettings((s) => ({
               ...s,
@@ -2823,9 +2929,48 @@ export default function App() {
           }
           onToggleImageWeatherTag={handleToggleImageWeatherTag}
           onRefreshCatalog={handleRefreshCatalog}
-          onRestoreCuratedWallpapers={() =>
-            setSettings((s) => ({ ...s, hiddenWallpaperIds: [] }))
-          }
+          onRestoreSelectedWallpapers={(idsToRestore) => {
+            if (idsToRestore.length === 0) return;
+            const restoreSet = new Set(idsToRestore);
+            setSettings((s) => ({
+              ...s,
+              hiddenWallpaperIds: s.hiddenWallpaperIds.filter(
+                (id) => !restoreSet.has(id)
+              ),
+              dismissedRestoreIds: (s.dismissedRestoreIds ?? []).filter(
+                (id) => !restoreSet.has(id)
+              ),
+            }));
+            const remoteIds = idsToRestore.filter(
+              (id) => !isBuiltinCuratedWallpaperId(id)
+            );
+            if (remoteIds.length > 0) {
+              const updatedCatalog = restoreSelectedRemoteCatalogItems(remoteIds);
+              setCuratedWallpapers(updatedCatalog);
+              setPurgedRemoteItems(getPurgedRemoteCatalogItems());
+            }
+          }}
+          onClearUntickedRestorable={(untickedIds) => {
+            if (untickedIds.length === 0) return;
+            const builtinUnticked = untickedIds.filter((id) =>
+              hiddenWallpaperSet.has(id)
+            );
+            const remoteUnticked = untickedIds.filter(
+              (id) => !isBuiltinCuratedWallpaperId(id)
+            );
+            if (builtinUnticked.length > 0) {
+              setSettings((s) => ({
+                ...s,
+                dismissedRestoreIds: Array.from(
+                  new Set([...(s.dismissedRestoreIds ?? []), ...builtinUnticked])
+                ),
+              }));
+            }
+            if (remoteUnticked.length > 0) {
+              removePurgedRemoteCatalogItems(remoteUnticked);
+              setPurgedRemoteItems(getPurgedRemoteCatalogItems());
+            }
+          }}
           onSelectWallpaper={(id) => setActiveWallpaperId(id)}
           onUploadFiles={async (files, meta?: LocalAlbumUploadMeta) => {
             const added = await saveLocalAlbumFiles(files, meta);
@@ -2862,13 +3007,23 @@ export default function App() {
             }
           }}
           onHideCuratedWallpaper={(id) => {
+            const item = curatedWallpapers.find((w) => w.id === id);
             const remaining = allWallpapers.filter((w) => w.id !== id);
-            setSettings((s) => ({
-              ...s,
-              hiddenWallpaperIds: s.hiddenWallpaperIds.includes(id)
-                ? s.hiddenWallpaperIds
-                : [...s.hiddenWallpaperIds, id],
-            }));
+            if (item && !isBuiltinCuratedWallpaperId(id)) {
+              const updatedCatalog = purgeRemoteCatalogItems([item]);
+              setCuratedWallpapers(updatedCatalog);
+              setPurgedRemoteItems(getPurgedRemoteCatalogItems());
+            } else {
+              setSettings((s) => ({
+                ...s,
+                hiddenWallpaperIds: s.hiddenWallpaperIds.includes(id)
+                  ? s.hiddenWallpaperIds
+                  : [...s.hiddenWallpaperIds, id],
+                dismissedRestoreIds: (s.dismissedRestoreIds ?? []).filter(
+                  (entryId) => entryId !== id
+                ),
+              }));
+            }
             if (activeWallpaperId === id && remaining[0]) {
               setActiveWallpaperId(remaining[0].id);
             }
@@ -2878,7 +3033,7 @@ export default function App() {
             setLocalWallpapers([]);
           }}
           onAddCustomUrl={(url, title, creator, album) => {
-            if (!isSafeHttpUrl(url)) return;
+            if (!isSafeHttpUrl(url) || isPolyHavenSphereRenderUrl(url)) return;
             const cleanTitle = sanitizeWallpaperText(title, 80) || 'Custom Backdrop';
             const cleanCreator = sanitizeWallpaperText(creator, 64) || 'Web Image';
             const cleanAlbum = normalizeAlbumName(album);
@@ -2917,11 +3072,18 @@ export default function App() {
             const existingUrls = new Set(customUrlWallpapers.map((w) => w.imageUrl));
             const baseStamp = Date.now();
             const created: WallpaperItem[] = [];
+            const pendingPanoramas: Array<{
+              slug: string;
+              rawUrl: string;
+              sourceUrl: string;
+              title: string;
+              creator: string;
+              idx: number;
+            }> = [];
 
             items.forEach((entry, idx) => {
               const rawUrl = (entry.url || '').trim();
-              if (!isSafeHttpUrl(rawUrl) || existingUrls.has(rawUrl)) return;
-              existingUrls.add(rawUrl);
+              if (!rawUrl || isPolyHavenSphereRenderUrl(rawUrl)) return;
               const cleanTitle = sanitizeWallpaperText(entry.title, 80) || 'Custom Backdrop';
               const baseCreator = sanitizeWallpaperText(entry.creator, 64) || 'Web Image';
               const lic = sanitizeWallpaperText(entry.licenseLabel, 24);
@@ -2930,7 +3092,33 @@ export default function App() {
                   ? sanitizeWallpaperText(`${baseCreator} · ${lic}`, 64) || baseCreator
                   : baseCreator;
               const safeSource =
-                entry.sourceUrl && isSafeHttpUrl(entry.sourceUrl) ? entry.sourceUrl : rawUrl;
+                entry.sourceUrl && isSafeHttpUrl(entry.sourceUrl)
+                  ? entry.sourceUrl
+                  : isSafeHttpUrl(rawUrl)
+                  ? rawUrl
+                  : '';
+
+              if (isPolyHavenTonemappedUrl(rawUrl)) {
+                const slug = extractPolyHavenSlug(rawUrl, safeSource);
+                if (!slug) return;
+                const cropRef = makePolyHavenCropRef(slug);
+                if (existingUrls.has(cropRef)) return;
+                existingUrls.add(cropRef);
+                pendingPanoramas.push({
+                  slug,
+                  rawUrl,
+                  sourceUrl: safeSource || `https://polyhaven.com/a/${encodeURIComponent(slug)}`,
+                  title: cleanTitle,
+                  creator: creatorWithLic,
+                  idx,
+                });
+                return;
+              }
+
+              if ((!isSafeHttpUrl(rawUrl) && !isPolyHavenCropRef(rawUrl)) || existingUrls.has(rawUrl)) {
+                return;
+              }
+              existingUrls.add(rawUrl);
               created.push({
                 id: `url-${baseStamp}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
                 title: cleanTitle,
@@ -2943,33 +3131,102 @@ export default function App() {
               });
             });
 
-            if (created.length === 0) return;
-
-            setCustomUrlWallpapers((prev) => [...prev, ...created]);
-            setSettings((s) => {
-              const nextWeatherMap = { ...s.wallpaperWeatherTags };
-              if (specificTags.length > 0) {
-                for (const item of created) {
-                  nextWeatherMap[item.id] = finalTags;
+            if (created.length > 0) {
+              setCustomUrlWallpapers((prev) => [...prev, ...created]);
+              setSettings((s) => {
+                const nextWeatherMap = { ...s.wallpaperWeatherTags };
+                if (specificTags.length > 0) {
+                  for (const item of created) {
+                    nextWeatherMap[item.id] = finalTags;
+                  }
                 }
-              }
-              return {
-                ...s,
-                wallpaperWeatherTags: nextWeatherMap,
-                customAlbumPools: albumKey
-                  ? {
-                      ...s.customAlbumPools,
-                      [albumKey]: s.customAlbumPools[albumKey] ?? true,
+                return {
+                  ...s,
+                  wallpaperWeatherTags: nextWeatherMap,
+                  customAlbumPools: albumKey
+                    ? {
+                        ...s.customAlbumPools,
+                        [albumKey]: s.customAlbumPools[albumKey] ?? true,
+                      }
+                    : s.customAlbumPools,
+                  slideshowPools: albumKey
+                    ? s.slideshowPools
+                    : { ...s.slideshowPools, 'custom-urls': true },
+                };
+              });
+              setActiveWallpaperId(created[0].id);
+            }
+
+            if (pendingPanoramas.length > 0) {
+              void (async () => {
+                const resolvedItems: WallpaperItem[] = [];
+                for (let i = 0; i < pendingPanoramas.length; i += 2) {
+                  const slice = pendingPanoramas.slice(i, i + 2);
+                  const batchOut = await Promise.all(
+                    slice.map(async (p) => {
+                      const cropRef = await ensurePolyHavenCropResolved(p.slug, p.rawUrl);
+                      if (!cropRef) return null;
+                      const item: WallpaperItem = {
+                        id: `url-${baseStamp}-${p.idx}-${Math.random().toString(36).slice(2, 6)}`,
+                        title: p.title,
+                        creator: p.creator,
+                        ...(cleanAlbum ? { album: cleanAlbum } : {}),
+                        sourceUrl: p.sourceUrl,
+                        imageUrl: cropRef,
+                        sourceType: 'custom-urls',
+                        weatherTags: finalTags,
+                      };
+                      return item;
+                    })
+                  );
+                  for (const item of batchOut) {
+                    if (item) resolvedItems.push(item);
+                  }
+                }
+                if (resolvedItems.length === 0) return;
+                setCustomUrlWallpapers((prev) => {
+                  const urls = new Set(prev.map((w) => w.imageUrl));
+                  const fresh = resolvedItems.filter((w) => !urls.has(w.imageUrl));
+                  return fresh.length > 0 ? [...prev, ...fresh] : prev;
+                });
+                setSettings((s) => {
+                  const nextWeatherMap = { ...s.wallpaperWeatherTags };
+                  if (specificTags.length > 0) {
+                    for (const item of resolvedItems) {
+                      nextWeatherMap[item.id] = finalTags;
                     }
-                  : s.customAlbumPools,
-                slideshowPools: albumKey
-                  ? s.slideshowPools
-                  : { ...s.slideshowPools, 'custom-urls': true },
-              };
-            });
-            setActiveWallpaperId(created[0].id);
+                  }
+                  return {
+                    ...s,
+                    wallpaperWeatherTags: nextWeatherMap,
+                    customAlbumPools: albumKey
+                      ? {
+                          ...s.customAlbumPools,
+                          [albumKey]: s.customAlbumPools[albumKey] ?? true,
+                        }
+                      : s.customAlbumPools,
+                    slideshowPools: albumKey
+                      ? s.slideshowPools
+                      : { ...s.slideshowPools, 'custom-urls': true },
+                  };
+                });
+                if (created.length === 0) {
+                  setActiveWallpaperId(resolvedItems[0].id);
+                }
+              })();
+            }
           }}
           onRemoveCustomUrl={(id) => {
+            const target = customUrlWallpapers.find((u) => u.id === id);
+            if (target && isPolyHavenCropRef(target.imageUrl)) {
+              const refUrl = target.imageUrl;
+              const stillReferenced =
+                curatedWallpapers.some((w) => w.imageUrl === refUrl) ||
+                customUrlWallpapers.some((w) => w.id !== id && w.imageUrl === refUrl);
+              if (!stillReferenced) {
+                void deletePolyHavenCrop(refUrl);
+              }
+            }
             const remaining = allWallpapers.filter((w) => w.id !== id);
             setCustomUrlWallpapers((prev) => prev.filter((u) => u.id !== id));
             if (activeWallpaperId === id && remaining[0]) {

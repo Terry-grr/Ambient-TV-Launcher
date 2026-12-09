@@ -1,3 +1,5 @@
+import { isPolyHavenCropRef } from './equirectCrop';
+
 export function isSafeHttpUrl(raw: string): boolean {
   if (typeof raw !== 'string') return false;
   const trimmed = raw.trim();
@@ -47,6 +49,7 @@ export function sanitizeWallpaperImageUrl(raw: string): string | null {
   if (!trimmed || trimmed.length > 2048) return null;
   if (trimmed.startsWith('/src/assets/')) return trimmed;
   if (trimmed.startsWith('blob:')) return trimmed;
+  if (isPolyHavenCropRef(trimmed)) return trimmed;
   return isSafeHttpUrl(trimmed) ? trimmed : null;
 }
 

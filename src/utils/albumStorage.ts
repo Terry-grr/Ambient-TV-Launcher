@@ -1,8 +1,16 @@
 import { WallpaperItem } from '../types/launcher';
+import {
+  buildPolyHavenTonemappedUrl,
+  cropEquirectangularTo1080p,
+  isPolyHavenCropRef,
+  makePolyHavenCropRef,
+  parsePolyHavenCropSlug,
+} from './equirectCrop';
 
 const DB_NAME = 'ambient_tv_launcher_albums';
 const STORE_NAME = 'local_photos';
-const DB_VERSION = 1;
+const CROPS_STORE_NAME = 'panorama_crops';
+const DB_VERSION = 2;
 
 const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/jpeg',
@@ -17,6 +25,23 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set([
 ]);
 
 const activeBlobUrls = new Map<string, string>();
+const activeCropBlobUrls = new Map<string, string>();
+const activeCropPreviewUrls = new Map<string, string>();
+const inFlightCropJobs = new Map<string, Promise<string | null>>();
+const cropListeners = new Set<() => void>();
+
+function notifyCropListeners(): void {
+  for (const listener of cropListeners) {
+    listener();
+  }
+}
+
+export function subscribePolyHavenCrops(listener: () => void): () => void {
+  cropListeners.add(listener);
+  return () => {
+    cropListeners.delete(listener);
+  };
+}
 
 interface StoredPhotoRecord {
   id: string;
@@ -24,6 +49,15 @@ interface StoredPhotoRecord {
   creator: string;
   album?: string;
   blob: Blob;
+  createdAt: number;
+}
+
+interface StoredCropRecord {
+  slug: string;
+  tonemappedUrl: string;
+  blob: Blob;
+  width: number;
+  height: number;
   createdAt: number;
 }
 
@@ -68,6 +102,16 @@ function registerBlobUrl(id: string, blob: Blob): string {
   return url;
 }
 
+function registerCropBlobUrl(slug: string, blob: Blob): string {
+  const existing = activeCropBlobUrls.get(slug);
+  if (existing) {
+    URL.revokeObjectURL(existing);
+  }
+  const url = URL.createObjectURL(blob);
+  activeCropBlobUrls.set(slug, url);
+  return url;
+}
+
 function openAlbumDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
@@ -75,6 +119,9 @@ function openAlbumDb(): Promise<IDBDatabase> {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(CROPS_STORE_NAME)) {
+        db.createObjectStore(CROPS_STORE_NAME, { keyPath: 'slug' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -88,6 +135,157 @@ function cleanFileName(name: string): string {
     .replace(/[_-]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim() || 'Local Album Photo';
+}
+
+export async function savePolyHavenCrop(
+  slug: string,
+  blob: Blob,
+  previewDataUrl?: string,
+  tonemappedUrl?: string
+): Promise<string> {
+  const cleanSlug = slug.trim().toLowerCase();
+  const ref = makePolyHavenCropRef(cleanSlug);
+  registerCropBlobUrl(cleanSlug, blob);
+  if (previewDataUrl) {
+    activeCropPreviewUrls.set(cleanSlug, previewDataUrl);
+  }
+  try {
+    const db = await openAlbumDb();
+    const tx = db.transaction(CROPS_STORE_NAME, 'readwrite');
+    const store = tx.objectStore(CROPS_STORE_NAME);
+    const rec: StoredCropRecord = {
+      slug: cleanSlug,
+      tonemappedUrl: tonemappedUrl || buildPolyHavenTonemappedUrl(cleanSlug),
+      blob,
+      width: 1920,
+      height: 1080,
+      createdAt: Date.now(),
+    };
+    store.put(rec);
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Keep runtime blob URL even if IndexedDB storage quota is constrained
+  }
+  notifyCropListeners();
+  return ref;
+}
+
+export async function hydratePolyHavenCrops(): Promise<void> {
+  try {
+    const db = await openAlbumDb();
+    const tx = db.transaction(CROPS_STORE_NAME, 'readonly');
+    const store = tx.objectStore(CROPS_STORE_NAME);
+    const records: StoredCropRecord[] = await new Promise((resolve, reject) => {
+      const req = store.getAll();
+      req.onsuccess = () => resolve((req.result as StoredCropRecord[]) || []);
+      req.onerror = () => reject(req.error);
+    });
+    let changed = false;
+    for (const rec of records) {
+      if (rec?.slug && rec?.blob && !activeCropBlobUrls.has(rec.slug)) {
+        registerCropBlobUrl(rec.slug, rec.blob);
+        changed = true;
+      }
+    }
+    if (changed) {
+      notifyCropListeners();
+    }
+  } catch {
+    // Ignore IndexedDB unavailability
+  }
+}
+
+export function getPolyHavenCropPreviewUrl(slug: string): string | null {
+  const clean = slug.trim().toLowerCase();
+  return activeCropPreviewUrls.get(clean) ?? activeCropBlobUrls.get(clean) ?? null;
+}
+
+export function getPolyHavenCropBlobUrl(slug: string): string | null {
+  return activeCropBlobUrls.get(slug.trim().toLowerCase()) ?? null;
+}
+
+export function resolveWallpaperDisplayUrl(imageUrl?: string | null): string {
+  if (!imageUrl) return '';
+  if (!isPolyHavenCropRef(imageUrl)) return imageUrl;
+  const slug = parsePolyHavenCropSlug(imageUrl);
+  if (!slug) return '';
+  return activeCropBlobUrls.get(slug.toLowerCase()) ?? '';
+}
+
+export async function ensurePolyHavenCropResolved(
+  slug: string,
+  tonemappedUrl?: string
+): Promise<string | null> {
+  const cleanSlug = slug.trim().toLowerCase();
+  const ref = makePolyHavenCropRef(cleanSlug);
+  if (activeCropBlobUrls.has(cleanSlug)) {
+    return ref;
+  }
+
+  const existingJob = inFlightCropJobs.get(cleanSlug);
+  if (existingJob) {
+    return existingJob;
+  }
+
+  const job = (async (): Promise<string | null> => {
+    try {
+      const db = await openAlbumDb();
+      const tx = db.transaction(CROPS_STORE_NAME, 'readonly');
+      const store = tx.objectStore(CROPS_STORE_NAME);
+      const cached = await new Promise<StoredCropRecord | undefined>((resolve, reject) => {
+        const req = store.get(cleanSlug);
+        req.onsuccess = () => resolve(req.result as StoredCropRecord | undefined);
+        req.onerror = () => reject(req.error);
+      });
+      if (cached?.blob) {
+        registerCropBlobUrl(cleanSlug, cached.blob);
+        notifyCropListeners();
+        return ref;
+      }
+    } catch {
+      // Fall through to remote fetch + crop
+    }
+
+    const sourceUrl = tonemappedUrl || buildPolyHavenTonemappedUrl(cleanSlug);
+    const result = await cropEquirectangularTo1080p(sourceUrl);
+    if (!result) {
+      return null;
+    }
+    return savePolyHavenCrop(cleanSlug, result.blob, result.previewDataUrl, sourceUrl);
+  })().finally(() => {
+    inFlightCropJobs.delete(cleanSlug);
+  });
+
+  inFlightCropJobs.set(cleanSlug, job);
+  return job;
+}
+
+export async function deletePolyHavenCrop(slugOrRef: string): Promise<void> {
+  const parsed = isPolyHavenCropRef(slugOrRef)
+    ? parsePolyHavenCropSlug(slugOrRef)
+    : slugOrRef.trim().toLowerCase();
+  if (!parsed) return;
+  const existing = activeCropBlobUrls.get(parsed);
+  if (existing) {
+    URL.revokeObjectURL(existing);
+    activeCropBlobUrls.delete(parsed);
+  }
+  activeCropPreviewUrls.delete(parsed);
+  notifyCropListeners();
+  try {
+    const db = await openAlbumDb();
+    const tx = db.transaction(CROPS_STORE_NAME, 'readwrite');
+    tx.objectStore(CROPS_STORE_NAME).delete(parsed);
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Ignore storage cleanup errors
+  }
 }
 
 export async function saveLocalAlbumFiles(

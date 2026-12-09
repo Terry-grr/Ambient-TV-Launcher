@@ -1,5 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimationQuality, WallpaperItem } from '../types/launcher';
+import {
+  ensurePolyHavenCropResolved,
+  resolveWallpaperDisplayUrl,
+  subscribePolyHavenCrops,
+} from '../utils/albumStorage';
+import {
+  isPolyHavenCropRef,
+  parsePolyHavenCropSlug,
+} from '../utils/equirectCrop';
 
 interface BackdropCanvasProps {
   wallpaper: WallpaperItem;
@@ -26,6 +35,7 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
   const [baseWallpaper, setBaseWallpaper] = useState<WallpaperItem>(wallpaper);
   const [incomingWallpaper, setIncomingWallpaper] = useState<WallpaperItem | null>(null);
   const [incomingVisible, setIncomingVisible] = useState(false);
+  const [cropRevision, setCropRevision] = useState(0);
 
   const baseRef = useRef<WallpaperItem>(wallpaper);
   const incomingRef = useRef<WallpaperItem | null>(null);
@@ -33,6 +43,32 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
   const settleTimerRef = useRef<number | null>(null);
   const onImageErrorRef = useRef(onImageError);
   onImageErrorRef.current = onImageError;
+
+  useEffect(() => {
+    return subscribePolyHavenCrops(() => {
+      setCropRevision((n) => n + 1);
+    });
+  }, []);
+
+  // Self-heal active wallpaper if it references an unhydrated ph-crop:// panorama
+  useEffect(() => {
+    if (!isPolyHavenCropRef(wallpaper.imageUrl)) return;
+    if (resolveWallpaperDisplayUrl(wallpaper.imageUrl)) return;
+    const slug = parsePolyHavenCropSlug(wallpaper.imageUrl);
+    if (!slug) {
+      onImageErrorRef.current(wallpaper.id);
+      return;
+    }
+    let active = true;
+    void ensurePolyHavenCropResolved(slug).then((resolved) => {
+      if (active && !resolved) {
+        onImageErrorRef.current(wallpaper.id);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [wallpaper.id, wallpaper.imageUrl, cropRevision]);
 
   useEffect(() => {
     baseRef.current = baseWallpaper;
@@ -62,6 +98,14 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
     if (wallpaper.id === baseRef.current.id) {
       setIncomingWallpaper(null);
       setIncomingVisible(false);
+      return;
+    }
+
+    const displayUrl = resolveWallpaperDisplayUrl(wallpaper.imageUrl);
+    if (!displayUrl) {
+      if (!isPolyHavenCropRef(wallpaper.imageUrl)) {
+        onImageErrorRef.current(wallpaper.id);
+      }
       return;
     }
 
@@ -114,7 +158,7 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
       onImageErrorRef.current(wallpaper.id);
     };
 
-    loader.src = wallpaper.imageUrl;
+    loader.src = displayUrl;
 
     return () => {
       cancelled = true;
@@ -127,7 +171,7 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
         settleTimerRef.current = null;
       }
     };
-  }, [wallpaper, effectiveQuality]);
+  }, [wallpaper, effectiveQuality, cropRevision]);
 
   // Lazy preload strictly the next wallpaper once the current backdrop is settled
   useEffect(() => {
@@ -138,6 +182,16 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
     ) {
       return;
     }
+    const nextDisplayUrl = resolveWallpaperDisplayUrl(nextWallpaper.imageUrl);
+    if (!nextDisplayUrl) {
+      if (isPolyHavenCropRef(nextWallpaper.imageUrl)) {
+        const slug = parsePolyHavenCropSlug(nextWallpaper.imageUrl);
+        if (slug) {
+          void ensurePolyHavenCropResolved(slug);
+        }
+      }
+      return;
+    }
     let cancelled = false;
     let preload: HTMLImageElement | null = null;
     const timer = window.setTimeout(() => {
@@ -145,7 +199,7 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
       preload = new Image();
       preload.referrerPolicy = 'no-referrer';
       preload.decoding = 'async';
-      preload.src = nextWallpaper.imageUrl;
+      preload.src = nextDisplayUrl;
     }, 250);
 
     return () => {
@@ -156,7 +210,12 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
         preload = null;
       }
     };
-  }, [nextWallpaper, wallpaper.id, incomingWallpaper]);
+  }, [nextWallpaper, wallpaper.id, incomingWallpaper, cropRevision]);
+
+  const baseDisplayUrl = resolveWallpaperDisplayUrl(baseWallpaper.imageUrl);
+  const incomingDisplayUrl = incomingWallpaper
+    ? resolveWallpaperDisplayUrl(incomingWallpaper.imageUrl)
+    : '';
 
   const incomingCrop = incomingWallpaper?.cropScale ?? 1;
   const incomingScale =
@@ -168,25 +227,27 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[#07080A]">
       {/* Outgoing / Base Wallpaper Layer (remains at 100% underneath during crossfade) */}
-      <img
-        key={`base-${baseWallpaper.id}`}
-        src={baseWallpaper.imageUrl}
-        alt={baseWallpaper.title}
-        referrerPolicy="no-referrer"
-        onError={() => onImageError(baseWallpaper.id)}
-        style={
-          baseWallpaper.cropScale
-            ? { transform: `scale(${baseWallpaper.cropScale})` }
-            : undefined
-        }
-        className="absolute inset-0 h-full w-full object-cover"
-      />
+      {baseDisplayUrl && (
+        <img
+          key={`base-${baseWallpaper.id}`}
+          src={baseDisplayUrl}
+          alt={baseWallpaper.title}
+          referrerPolicy="no-referrer"
+          onError={() => onImageError(baseWallpaper.id)}
+          style={
+            baseWallpaper.cropScale
+              ? { transform: `scale(${baseWallpaper.cropScale})` }
+              : undefined
+          }
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      )}
 
       {/* Overlapping Incoming Wallpaper Layer (pre-decoded, smoothly fades 0 -> 1 over base) */}
-      {incomingWallpaper && (
+      {incomingWallpaper && incomingDisplayUrl && (
         <img
           key={`in-${incomingWallpaper.id}`}
-          src={incomingWallpaper.imageUrl}
+          src={incomingDisplayUrl}
           alt={incomingWallpaper.title}
           referrerPolicy="no-referrer"
           style={{

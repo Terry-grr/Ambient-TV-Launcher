@@ -543,6 +543,7 @@ export const DEFAULT_SETTINGS: LauncherSettings = {
   syncBackgroundToWeather: false,
   wallpaperWeatherTags: {},
   hiddenWallpaperIds: [],
+  dismissedRestoreIds: [],
   publicReleaseRepo: import.meta.env.VITE_PUBLIC_RELEASE_REPO || '',
   activeInput: 'HDMI 1',
   wifiEnabled: true,

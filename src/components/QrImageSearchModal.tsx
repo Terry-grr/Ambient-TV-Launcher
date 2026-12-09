@@ -12,6 +12,11 @@ import {
 } from '../services/systemSettings';
 import { normalizeAlbumName, sanitizeWallpaperText } from '../utils/albumStorage';
 import { isSafeHttpUrl } from '../utils/urlValidation';
+import { isPolyHavenSphereRenderUrl } from '../utils/equirectCrop';
+import {
+  isExplicitOrUnsafeCandidate,
+  isSearchQueryBlocked,
+} from '../utils/contentSafetyFilter';
 import { QrCodeSvg } from './QrCodeSvg';
 
 const ALLOWED_WEATHER_TAGS = new Set<WeatherTag>([
@@ -151,13 +156,26 @@ export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
         const validItems = rawItems
           .map((item) => {
             const url = (item?.url || '').trim();
-            if (!isSafeHttpUrl(url)) return null;
+            if (!isSafeHttpUrl(url) || isPolyHavenSphereRenderUrl(url)) return null;
             const srcUrl = (item?.sourceUrl || '').trim();
+            const title = sanitizeWallpaperText(item?.title, 80) || 'Custom Backdrop';
+            const creator = sanitizeWallpaperText(item?.creator, 64) || 'Web Image';
+            const safeSource = isSafeHttpUrl(srcUrl) ? srcUrl : url;
+            if (
+              isExplicitOrUnsafeCandidate({
+                title,
+                url,
+                sourceUrl: safeSource,
+                creator,
+              })
+            ) {
+              return null;
+            }
             return {
               url,
-              sourceUrl: isSafeHttpUrl(srcUrl) ? srcUrl : url,
-              title: sanitizeWallpaperText(item?.title, 80) || 'Custom Backdrop',
-              creator: sanitizeWallpaperText(item?.creator, 64) || 'Web Image',
+              sourceUrl: safeSource,
+              title,
+              creator,
               licenseLabel: sanitizeWallpaperText(item?.licenseLabel, 24) || undefined,
             };
           })
@@ -176,10 +194,10 @@ export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
       }
 
       const cleanQuery = sanitizeWallpaperText(payload.query, 100);
-      if (!cleanQuery) {
+      if (!cleanQuery || isSearchQueryBlocked(cleanQuery)) {
         setSession(null);
         activeTokenRef.current = null;
-        setError('Empty search keywords received. Generate a new QR code and try again.');
+        setError('No matching landscape results for that search. Generate a new QR code and try broader keywords.');
         return;
       }
 

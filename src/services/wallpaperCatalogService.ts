@@ -3,10 +3,19 @@ import { CURATED_WALLPAPERS } from '../data/defaults';
 import { CuratedCategory, WallpaperItem, WeatherTag } from '../types/launcher';
 import { isSafeHttpUrl, sanitizeWallpaperImageUrl } from '../utils/urlValidation';
 import {
+  buildWikimediaSafeSearchTerms,
+  isExplicitOrUnsafeCandidate,
+} from '../utils/contentSafetyFilter';
+import {
   fetchPolyHavenCatalogItems,
   normalizePermissiveLicense,
 } from './imageSearchService';
 import { clearNativeImageCache } from './systemSettings';
+import { deletePolyHavenCrop } from '../utils/albumStorage';
+import {
+  isPolyHavenCropRef,
+  isPolyHavenSphereRenderUrl,
+} from '../utils/equirectCrop';
 
 const REMOTE_CACHE_KEY = 'ambient_tv_remote_catalog_v2';
 const PURGED_LINKS_KEY = 'ambient_tv_purged_links_v1';
@@ -35,7 +44,17 @@ function readRemoteCacheItems(): WallpaperItem[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed as WallpaperItem[];
+    return (parsed as WallpaperItem[]).filter(
+      (item) =>
+        item &&
+        !isPolyHavenSphereRenderUrl(item.imageUrl) &&
+        !isExplicitOrUnsafeCandidate({
+          title: item.title,
+          url: item.imageUrl,
+          sourceUrl: item.sourceUrl,
+          creator: item.creator,
+        })
+    );
   } catch {
     return [];
   }
@@ -66,7 +85,17 @@ function readPurgedLinks(): WallpaperItem[] {
       if (!entry?.id || !entry?.imageUrl || seen.has(entry.id)) continue;
       if (BUILTIN_CURATED_IDS.has(entry.id)) continue;
       const safeImage = sanitizeWallpaperImageUrl(entry.imageUrl);
-      if (!safeImage) continue;
+      if (!safeImage || isPolyHavenSphereRenderUrl(safeImage)) continue;
+      if (
+        isExplicitOrUnsafeCandidate({
+          title: entry.title,
+          url: safeImage,
+          sourceUrl: entry.sourceUrl,
+          creator: entry.creator,
+        })
+      ) {
+        continue;
+      }
       seen.add(entry.id);
       valid.push({
         id: entry.id,
@@ -106,6 +135,10 @@ export function getPurgedCatalogLinksCount(): number {
   return readPurgedLinks().length;
 }
 
+export function getPurgedRemoteCatalogItems(): WallpaperItem[] {
+  return readPurgedLinks();
+}
+
 export function purgeRemoteCatalogItems(purgedItems: WallpaperItem[]): WallpaperItem[] {
   const targets = purgedItems.filter((item) => item?.id && !BUILTIN_CURATED_IDS.has(item.id));
   if (targets.length === 0) {
@@ -134,22 +167,49 @@ export function purgeRemoteCatalogItems(purgedItems: WallpaperItem[]): Wallpaper
   return loadMergedCuratedCatalog();
 }
 
-export function restorePurgedRemoteCatalogItems(): WallpaperItem[] {
-  const purged = readPurgedLinks();
-  if (purged.length === 0) {
+export function restoreSelectedRemoteCatalogItems(idsToRestore: string[]): WallpaperItem[] {
+  const restoreSet = new Set(idsToRestore);
+  if (restoreSet.size === 0) {
     return loadMergedCuratedCatalog();
   }
+  const purged = readPurgedLinks();
+  const toRestore = purged.filter((item) => restoreSet.has(item.id));
+  if (toRestore.length === 0) {
+    return loadMergedCuratedCatalog();
+  }
+  const remainingPurged = purged.filter((item) => !restoreSet.has(item.id));
+
   const existingRemote = readRemoteCacheItems();
   const mergedMap = new Map<string, WallpaperItem>();
-  for (const item of [...existingRemote, ...purged]) {
+  for (const item of [...existingRemote, ...toRestore]) {
     if (!item?.id || BUILTIN_CURATED_IDS.has(item.id)) continue;
     if (!mergedMap.has(item.id)) {
       mergedMap.set(item.id, item);
     }
   }
   writeRemoteCacheItems(Array.from(mergedMap.values()));
-  writePurgedLinks([]);
+  writePurgedLinks(remainingPurged);
   return loadMergedCuratedCatalog();
+}
+
+export function removePurgedRemoteCatalogItems(idsToRemove: string[]): void {
+  const removeSet = new Set(idsToRemove);
+  if (removeSet.size === 0) return;
+  const purged = readPurgedLinks();
+  for (const item of purged) {
+    if (removeSet.has(item.id) && isPolyHavenCropRef(item.imageUrl)) {
+      void deletePolyHavenCrop(item.imageUrl);
+    }
+  }
+  writePurgedLinks(purged.filter((item) => !removeSet.has(item.id)));
+}
+
+export function restorePurgedRemoteCatalogItems(): WallpaperItem[] {
+  const purged = readPurgedLinks();
+  if (purged.length === 0) {
+    return loadMergedCuratedCatalog();
+  }
+  return restoreSelectedRemoteCatalogItems(purged.map((item) => item.id));
 }
 
 export async function clearDeviceImageCaches(): Promise<void> {
@@ -173,7 +233,12 @@ export function loadMergedCuratedCatalog(): WallpaperItem[] {
   for (const item of [...CURATED_WALLPAPERS, ...SEED_CURATED_WALLPAPERS, ...cached]) {
     if (!item?.id || !item?.imageUrl) continue;
     const safeImage = sanitizeWallpaperImageUrl(item.imageUrl);
-    if (!safeImage || seen.has(item.id) || seen.has(safeImage)) {
+    if (
+      !safeImage ||
+      isPolyHavenSphereRenderUrl(safeImage) ||
+      seen.has(item.id) ||
+      seen.has(safeImage)
+    ) {
       continue;
     }
     const safeSource = isSafeHttpUrl(item.sourceUrl) ? item.sourceUrl : 'https://commons.wikimedia.org/';
@@ -295,12 +360,27 @@ async function fetchNasaCategory(
         : null;
       if (!meta?.title || !meta?.nasa_id || !safeImage) continue;
       const sourceUrl = `https://images.nasa.gov/details/${encodeURIComponent(String(meta.nasa_id))}`;
+      const title = stripHtml(String(meta.title)).slice(0, 90);
+      const creator = `${stripHtml(
+        meta.center ? `NASA · ${meta.center}` : 'NASA Archive'
+      )} · Public Domain`;
+      if (
+        isExplicitOrUnsafeCandidate({
+          title,
+          url: safeImage,
+          sourceUrl,
+          creator,
+          sourceName: 'NASA Archive',
+          description: typeof meta.description === 'string' ? meta.description : undefined,
+          tags: Array.isArray(meta.keywords) ? meta.keywords : undefined,
+        })
+      ) {
+        continue;
+      }
       out.push({
         id: `nasa-${category}-${meta.nasa_id}`,
-        title: stripHtml(String(meta.title)).slice(0, 90),
-        creator: `${stripHtml(
-          meta.center ? `NASA · ${meta.center}` : 'NASA Archive'
-        )} · Public Domain`,
+        title,
+        creator,
         sourceUrl,
         imageUrl: safeImage,
         sourceType: 'curated',
@@ -350,6 +430,19 @@ async function fetchCmaCategory(
         String(art.creators?.[0]?.description || art.culture?.[0] || 'Cleveland Museum of Art')
       ).slice(0, 56);
       const creator = `${baseCreator} · CC0`;
+      const medium = [art.type, art.technique, art.department].filter(Boolean).join(' ');
+      if (
+        isExplicitOrUnsafeCandidate({
+          title,
+          url: safeImage,
+          sourceUrl: safeSource,
+          creator,
+          sourceName: 'Cleveland Museum',
+          medium,
+        })
+      ) {
+        continue;
+      }
       out.push({
         id: `cma-${category}-${art.id}`,
         title,
@@ -376,7 +469,7 @@ async function fetchWmSearch(
     const params = new URLSearchParams({
       action: 'query',
       generator: 'search',
-      gsrsearch: query,
+      gsrsearch: buildWikimediaSafeSearchTerms(query),
       gsrnamespace: '6',
       gsrlimit: '30',
       gsroffset: String(offset),
@@ -402,6 +495,9 @@ async function fetchWmSearch(
         extmetadata?: {
           Artist?: { value?: string };
           LicenseShortName?: { value?: string };
+          Categories?: { value?: string };
+          ImageDescription?: { value?: string };
+          ObjectName?: { value?: string };
         };
       }>;
     }>) {
@@ -436,6 +532,21 @@ async function fetchWmSearch(
         typeof meta.descriptionurl === 'string' && isSafeHttpUrl(meta.descriptionurl)
           ? meta.descriptionurl
           : fallbackSource;
+
+      if (
+        isExplicitOrUnsafeCandidate({
+          title: cleanTitle,
+          url: safeImage,
+          sourceUrl: safeSource,
+          creator,
+          sourceName: 'Wikimedia Commons',
+          categories: meta.extmetadata?.Categories?.value,
+          description: meta.extmetadata?.ImageDescription?.value,
+          objectName: meta.extmetadata?.ObjectName?.value,
+        })
+      ) {
+        continue;
+      }
 
       out.push({
         id: `wm-${category}-${page.pageid}`,
@@ -523,7 +634,15 @@ export async function refreshOpenArchiveCatalog(
     }
   }
 
-  const fresh = [...fastResults.flat(), ...wmItems];
+  const fresh = [...fastResults.flat(), ...wmItems].filter(
+    (item) =>
+      !isExplicitOrUnsafeCandidate({
+        title: item.title,
+        url: item.imageUrl,
+        sourceUrl: item.sourceUrl,
+        creator: item.creator,
+      })
+  );
 
   if (fresh.length > 0) {
     try {

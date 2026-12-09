@@ -1,6 +1,20 @@
 import { CuratedCategory, WallpaperItem, WeatherTag } from '../types/launcher';
 import { isSafeHttpUrl, sanitizeWallpaperImageUrl } from '../utils/urlValidation';
-import { sanitizeWallpaperText } from '../utils/albumStorage';
+import {
+  ensurePolyHavenCropResolved,
+  getPolyHavenCropPreviewUrl,
+  sanitizeWallpaperText,
+} from '../utils/albumStorage';
+import {
+  isPolyHavenSphereRenderUrl,
+  isValidEquirectangularSize,
+  probeRemoteJpegDimensionsRange,
+} from '../utils/equirectCrop';
+import {
+  buildWikimediaSafeSearchTerms,
+  isExplicitOrUnsafeCandidate,
+  isSearchQueryBlocked,
+} from '../utils/contentSafetyFilter';
 
 export const WIDESCREEN_MIN_WIDTH = 1280;
 export const WIDESCREEN_MIN_HEIGHT = 720;
@@ -57,6 +71,15 @@ export function isWidescreenHdDimensions(width: number, height: number): boolean
   if (ratio < WIDESCREEN_MIN_RATIO || ratio > WIDESCREEN_MAX_RATIO) return false;
   const effective16x9Height = Math.min(height, Math.round((width * 9) / 16));
   return effective16x9Height >= WIDESCREEN_MIN_HEIGHT;
+}
+
+export function isFullHdWidescreenDimensions(width: number, height: number): boolean {
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return false;
+  if (width < 1920 || height < 1080) return false;
+  const ratio = width / height;
+  if (ratio < WIDESCREEN_MIN_RATIO || ratio > WIDESCREEN_MAX_RATIO) return false;
+  const effective16x9Height = Math.min(height, Math.round((width * 9) / 16));
+  return effective16x9Height >= 1080;
 }
 
 function stripHtml(input: string): string {
@@ -155,13 +178,18 @@ function deriveWikimediaThumbWidth(thumbUrl: string, targetWidth: number): strin
   return thumbUrl.replace(/\/\d+px-([^/?#]+)(\?.*)?$/i, `/${targetWidth}px-$1`);
 }
 
-async function searchWikimediaCommons(query: string, page = 1): Promise<SearchImageResult[]> {
-  const limit = 28;
+async function queryWikimediaArchive(
+  gsrSearch: string,
+  sourceLabel: SearchArchiveName,
+  idPrefix: string,
+  page = 1,
+  limit = 28
+): Promise<SearchImageResult[]> {
   const offset = Math.max(0, page - 1) * limit;
   const params = new URLSearchParams({
     action: 'query',
     generator: 'search',
-    gsrsearch: `${query} filetype:bitmap filew:>1279`,
+    gsrsearch: gsrSearch,
     gsrnamespace: '6',
     gsrlimit: String(limit),
     gsroffset: String(offset),
@@ -193,6 +221,9 @@ async function searchWikimediaCommons(query: string, page = 1): Promise<SearchIm
             extmetadata?: {
               Artist?: { value?: string };
               LicenseShortName?: { value?: string };
+              Categories?: { value?: string };
+              ImageDescription?: { value?: string };
+              ObjectName?: { value?: string };
             };
           }>;
         }
@@ -246,12 +277,31 @@ async function searchWikimediaCommons(query: string, page = 1): Promise<SearchIm
       stripHtml(info.extmetadata?.Artist?.value ?? ''),
       64
     );
-    const creator = metaArtist || 'Wikimedia Commons Contributor';
+    const creator =
+      metaArtist ||
+      (sourceLabel === 'Art Institute of Chicago'
+        ? 'Art Institute of Chicago'
+        : 'Wikimedia Commons Contributor');
     const fallbackSource = `https://commons.wikimedia.org/wiki/${encodeURIComponent(page.title)}`;
     const safeSource =
       typeof info.descriptionurl === 'string' && isSafeHttpUrl(info.descriptionurl)
         ? info.descriptionurl
         : fallbackSource;
+
+    if (
+      isExplicitOrUnsafeCandidate({
+        title: cleanTitle,
+        url: safeImage,
+        sourceUrl: safeSource,
+        creator,
+        sourceName: sourceLabel,
+        categories: info.extmetadata?.Categories?.value,
+        description: info.extmetadata?.ImageDescription?.value,
+        objectName: info.extmetadata?.ObjectName?.value,
+      })
+    ) {
+      continue;
+    }
 
     const displayW = info.thumbwidth && info.thumbwidth >= WIDESCREEN_MIN_WIDTH
       ? info.thumbwidth
@@ -261,7 +311,7 @@ async function searchWikimediaCommons(query: string, page = 1): Promise<SearchIm
       : Math.round((displayW * origH) / origW);
 
     out.push({
-      id: `wm-${page.pageid}`,
+      id: `${idPrefix}-${page.pageid}`,
       title: cleanTitle,
       creator,
       licenseLabel,
@@ -270,11 +320,21 @@ async function searchWikimediaCommons(query: string, page = 1): Promise<SearchIm
       sourceUrl: safeSource,
       width: displayW,
       height: displayH,
-      sourceName: 'Wikimedia Commons',
+      sourceName: sourceLabel,
     });
   }
 
   return out;
+}
+
+async function searchWikimediaCommons(query: string, page = 1): Promise<SearchImageResult[]> {
+  return queryWikimediaArchive(
+    `${buildWikimediaSafeSearchTerms(query)} filetype:bitmap filew:>1279`,
+    'Wikimedia Commons',
+    'wm',
+    page,
+    28
+  );
 }
 
 async function searchOpenverse(query: string, page = 1): Promise<SearchImageResult[]> {
@@ -301,6 +361,7 @@ async function searchOpenverse(query: string, page = 1): Promise<SearchImageResu
       height?: number;
       license?: string;
       license_version?: string;
+      tags?: Array<{ name?: string }>;
     }>;
   };
 
@@ -336,10 +397,29 @@ async function searchOpenverse(query: string, page = 1): Promise<SearchImageResu
         ? String(entry.foreign_landing_url)
         : safeImage;
 
+    const title = sanitizeWallpaperText(stripHtml(String(entry.title || 'Openverse Image')), 80) || 'Openverse Image';
+    const creator = sanitizeWallpaperText(stripHtml(String(entry.creator || 'Openverse Contributor')), 64) || 'Openverse Contributor';
+    const openverseTags = Array.isArray(entry.tags)
+      ? entry.tags.map((t) => String(t?.name ?? '')).filter(Boolean)
+      : [];
+
+    if (
+      isExplicitOrUnsafeCandidate({
+        title,
+        url: safeImage,
+        sourceUrl: safeSource,
+        creator,
+        sourceName: 'Openverse',
+        tags: openverseTags,
+      })
+    ) {
+      continue;
+    }
+
     out.push({
       id: `ov-${entry.id}`,
-      title: sanitizeWallpaperText(stripHtml(String(entry.title || 'Openverse Image')), 80) || 'Openverse Image',
-      creator: sanitizeWallpaperText(stripHtml(String(entry.creator || 'Openverse Contributor')), 64) || 'Openverse Contributor',
+      title,
+      creator,
       licenseLabel,
       imageUrl: safeImage,
       previewUrl: safePreview,
@@ -367,6 +447,9 @@ async function searchClevelandMuseum(query: string, page = 1): Promise<SearchIma
       title?: string;
       url?: string;
       culture?: string[];
+      type?: string;
+      technique?: string;
+      department?: string;
       creators?: Array<{ description?: string }>;
       images?: {
         web?: { url?: string; width?: number | string; height?: number | string };
@@ -414,6 +497,20 @@ async function searchClevelandMuseum(query: string, page = 1): Promise<SearchIma
         64
       ) || 'Cleveland Museum of Art';
 
+    const medium = [art.type, art.technique, art.department].filter(Boolean).join(' ');
+    if (
+      isExplicitOrUnsafeCandidate({
+        title,
+        url: safeImage,
+        sourceUrl: safeSource,
+        creator,
+        sourceName: 'Cleveland Museum',
+        medium,
+      })
+    ) {
+      continue;
+    }
+
     out.push({
       id: `cma-${art.id}`,
       title,
@@ -431,68 +528,117 @@ async function searchClevelandMuseum(query: string, page = 1): Promise<SearchIma
   return out;
 }
 
+async function searchArtInstituteChicagoFallback(
+  query: string,
+  page = 1
+): Promise<SearchImageResult[]> {
+  const results = await queryWikimediaArchive(
+    `"Art Institute of Chicago" ${buildWikimediaSafeSearchTerms(query)} filetype:bitmap filew:>1279`,
+    'Art Institute of Chicago',
+    'artic-wm',
+    page,
+    24
+  );
+  return results.filter(
+    (item) =>
+      !/\b(building exterior|entrance hall|gallery view|staircase|street view|plaque|museum sign)\b/i.test(
+        item.title
+      )
+  );
+}
+
 async function searchArtInstituteChicago(query: string, page = 1): Promise<SearchImageResult[]> {
   const params = new URLSearchParams({
     q: query,
     page: String(Math.max(1, page)),
     limit: '28',
-    fields: 'id,title,artist_display,image_id,thumbnail',
+    fields: 'id,title,artist_display,image_id,thumbnail,artwork_type_title,medium_display',
   });
   params.set('query[term][is_public_domain]', 'true');
 
-  const data = (await fetchJsonWithTimeout(
-    `https://api.artic.edu/api/v1/artworks/search?${params.toString()}`
-  )) as {
-    config?: { iiif_url?: string };
-    data?: Array<{
-      id: number;
-      title?: string;
-      artist_display?: string;
-      image_id?: string;
-      thumbnail?: { width?: number; height?: number };
-    }>;
-  };
+  try {
+    const data = (await fetchJsonWithTimeout(
+      `https://api.artic.edu/api/v1/artworks/search?${params.toString()}`,
+      5500
+    )) as {
+      config?: { iiif_url?: string };
+      data?: Array<{
+        id: number;
+        title?: string;
+        artist_display?: string;
+        image_id?: string;
+        artwork_type_title?: string;
+        medium_display?: string;
+        thumbnail?: { width?: number; height?: number };
+      }>;
+    };
 
-  const iiifBase =
-    data?.config?.iiif_url && isSafeHttpUrl(data.config.iiif_url)
-      ? data.config.iiif_url.replace(/\/+$/, '')
-      : 'https://www.artic.edu/iiif/2';
+    const iiifBase =
+      data?.config?.iiif_url && isSafeHttpUrl(data.config.iiif_url)
+        ? data.config.iiif_url.replace(/\/+$/, '')
+        : 'https://www.artic.edu/iiif/2';
 
-  const out: SearchImageResult[] = [];
-  for (const art of data?.data ?? []) {
-    if (!art?.image_id) continue;
-    const origW = Number(art.thumbnail?.width || 0);
-    const origH = Number(art.thumbnail?.height || 0);
-    if (!isWidescreenHdDimensions(origW, origH)) continue;
+    const out: SearchImageResult[] = [];
+    for (const art of data?.data ?? []) {
+      if (!art?.image_id) continue;
+      const origW = Number(art.thumbnail?.width || 0);
+      const origH = Number(art.thumbnail?.height || 0);
+      if (!isWidescreenHdDimensions(origW, origH)) continue;
 
-    const targetW = origW >= 1686 ? 1686 : origW;
-    const targetH = Math.round((targetW * origH) / origW);
-    const sizeSegment = origW >= 1686 ? '1686,' : 'full';
-    const imageUrl = `${iiifBase}/${encodeURIComponent(art.image_id)}/full/${sizeSegment}/0/default.jpg`;
-    const previewUrl = `${iiifBase}/${encodeURIComponent(art.image_id)}/full/843,/0/default.jpg`;
+      const targetW = origW >= 1686 ? 1686 : origW;
+      const targetH = Math.round((targetW * origH) / origW);
+      const sizeSegment = origW >= 1686 ? '1686,' : 'full';
+      const imageUrl = `${iiifBase}/${encodeURIComponent(art.image_id)}/full/${sizeSegment}/0/default.jpg`;
+      const previewUrl = `${iiifBase}/${encodeURIComponent(art.image_id)}/full/843,/0/default.jpg`;
 
-    const title =
-      sanitizeWallpaperText(stripHtml(String(art.title || 'Untitled Artwork')), 80) ||
-      'Untitled Artwork';
-    const rawArtist = String(art.artist_display || '').split('\n')[0] || 'Art Institute of Chicago';
-    const creator =
-      sanitizeWallpaperText(stripHtml(rawArtist), 64) || 'Art Institute of Chicago';
+      const title =
+        sanitizeWallpaperText(stripHtml(String(art.title || 'Untitled Artwork')), 80) ||
+        'Untitled Artwork';
+      const rawArtist = String(art.artist_display || '').split('\n')[0] || 'Art Institute of Chicago';
+      const creator =
+        sanitizeWallpaperText(stripHtml(rawArtist), 64) || 'Art Institute of Chicago';
 
-    out.push({
-      id: `artic-${art.id}`,
-      title,
-      creator,
-      licenseLabel: 'CC0',
-      imageUrl,
-      previewUrl,
-      sourceUrl: `https://www.artic.edu/artworks/${encodeURIComponent(String(art.id))}`,
-      width: targetW,
-      height: targetH,
-      sourceName: 'Art Institute of Chicago',
-    });
+      const sourceUrl = `https://www.artic.edu/artworks/${encodeURIComponent(String(art.id))}`;
+      const medium = [art.artwork_type_title, art.medium_display].filter(Boolean).join(' ');
+      if (
+        isExplicitOrUnsafeCandidate({
+          title,
+          url: imageUrl,
+          sourceUrl,
+          creator,
+          sourceName: 'Art Institute of Chicago',
+          medium,
+        })
+      ) {
+        continue;
+      }
+
+      out.push({
+        id: `artic-${art.id}`,
+        title,
+        creator,
+        licenseLabel: 'CC0',
+        imageUrl,
+        previewUrl,
+        sourceUrl,
+        width: targetW,
+        height: targetH,
+        sourceName: 'Art Institute of Chicago',
+      });
+    }
+
+    if (out.length > 0) {
+      // Verify IIIF preview endpoint actually loads in <img> (artic.edu blocks hotlinks via Cloudflare/CORP)
+      const firstDims = await probeImageDimensions(out[0].previewUrl, 3000);
+      if (firstDims && firstDims.width > 0) {
+        return out;
+      }
+    }
+  } catch {
+    // Fall through to Wikimedia Art Institute public-domain collection
   }
 
-  return out;
+  return await searchArtInstituteChicagoFallback(query, page);
 }
 
 async function searchNasaImages(query: string, page = 1): Promise<SearchImageResult[]> {
@@ -504,7 +650,7 @@ async function searchNasaImages(query: string, page = 1): Promise<SearchImageRes
   )) as {
     collection?: {
       items?: Array<{
-        data?: Array<{ nasa_id?: string; title?: string; center?: string }>;
+        data?: Array<{ nasa_id?: string; title?: string; center?: string; description?: string; keywords?: string[] }>;
         links?: Array<{ href?: string; render?: string }>;
       }>;
     };
@@ -521,6 +667,18 @@ async function searchNasaImages(query: string, page = 1): Promise<SearchImageRes
         String(thumb).replace(/^http:\/\//i, 'https://')
       );
       if (!thumbHttps || !thumbHttps.startsWith('https://')) return null;
+
+      if (
+        isExplicitOrUnsafeCandidate({
+          title: meta.title,
+          url: thumbHttps,
+          sourceName: 'NASA Archive',
+          description: meta.description,
+          tags: Array.isArray(meta.keywords) ? meta.keywords : undefined,
+        })
+      ) {
+        return null;
+      }
 
       // NASA search returns ~thumb.jpg; try resolving ~large.jpg from the asset manifest
       let largeUrl = thumbHttps.replace(/~thumb(\.[a-z0-9]+)$/i, '~large$1');
@@ -622,13 +780,18 @@ function formatPolyHavenAuthors(authors?: Record<string, string>): string {
   return joined ? `${joined} · Poly Haven` : 'Poly Haven';
 }
 
+const POLYHAVEN_MAX_SOURCE_BYTES = 28_000_000;
+
 function collectPolyHavenBackplateUrls(node: unknown, depth = 0): string[] {
   if (!node || typeof node !== 'object' || depth > 5) return [];
   const obj = node as Record<string, unknown>;
   if (typeof obj.url === 'string') {
     const u = obj.url.trim();
     const size = typeof obj.size === 'number' ? obj.size : 0;
-    if (/\.(jpe?g|webp|png)(\?.*)?$/i.test(u) && (size === 0 || size <= 14_000_000)) {
+    if (
+      /\.(jpe?g|webp|png)(\?.*)?$/i.test(u) &&
+      (size === 0 || size <= POLYHAVEN_MAX_SOURCE_BYTES)
+    ) {
       const safe = sanitizeWallpaperImageUrl(u.replace(/^http:\/\//i, 'https://'));
       return safe && safe.startsWith('https://') ? [safe] : [];
     }
@@ -655,16 +818,14 @@ interface PolyHavenFileNode {
 
 async function resolvePolyHavenVisuals(
   slug: string,
-  meta: PolyHavenAssetMeta
+  meta: PolyHavenAssetMeta,
+  options?: { allowEquirectConversion?: boolean }
 ): Promise<SearchImageResult[]> {
+  const allowEquirectConversion = options?.allowEquirectConversion !== false;
   const titleBase =
     sanitizeWallpaperText(String(meta.name || slug.replace(/_/g, ' ')), 72) || slug;
   const creator = formatPolyHavenAuthors(meta.authors);
   const sourceUrl = `https://polyhaven.com/a/${encodeURIComponent(slug)}`;
-  const previewThumb =
-    meta.thumbnail_url && isSafeHttpUrl(meta.thumbnail_url)
-      ? meta.thumbnail_url
-      : `https://cdn.polyhaven.com/asset_img/thumbs/${encodeURIComponent(slug)}.png?width=960&format=jpg`;
 
   const out: SearchImageResult[] = [];
   try {
@@ -672,17 +833,18 @@ async function resolvePolyHavenVisuals(
       `https://api.polyhaven.com/files/${encodeURIComponent(slug)}`,
       6500
     )) as {
+      tonemapped?: PolyHavenFileNode;
       hdri?: Record<string, { tonemapped?: PolyHavenFileNode }>;
       backplates?: unknown;
     };
 
-    // 1. Backplate camera photographs (if available on this HDRI asset)
+    // 1. Real flat DSLR camera backplates (require strict >= 1920x1080 landscape)
     if (files?.backplates) {
-      const plateUrls = collectPolyHavenBackplateUrls(files.backplates).slice(0, 2);
+      const plateUrls = collectPolyHavenBackplateUrls(files.backplates).slice(0, 3);
       const plateResults = await Promise.all(
         plateUrls.map(async (plateUrl, idx) => {
-          const dims = await probeImageDimensions(plateUrl, 4500);
-          if (!dims || !isWidescreenHdDimensions(dims.width, dims.height)) return null;
+          const dims = await probeImageDimensions(plateUrl, 5500);
+          if (!dims || !isFullHdWidescreenDimensions(dims.width, dims.height)) return null;
           return {
             id: `ph-${slug}-bp-${idx}`,
             title:
@@ -705,56 +867,47 @@ async function resolvePolyHavenVisuals(
       }
     }
 
-    // 2. Sky / landscape HDRI tonemapped preview (2k JPEG is 2048x1024; fallback to CDN primary)
-    const tm2k = files?.hdri?.['2k']?.tonemapped;
-    const tm1k = files?.hdri?.['1k']?.tonemapped;
-    const tm4k = files?.hdri?.['4k']?.tonemapped;
-    const pickedTm =
-      (tm2k?.url && (!tm2k.size || tm2k.size <= 12_000_000) && tm2k.url) ||
-      (tm4k?.url && tm4k.size && tm4k.size <= 12_000_000 && tm4k.url) ||
-      (tm1k?.url && tm1k.url) ||
-      `https://cdn.polyhaven.com/asset_img/primary/${encodeURIComponent(slug)}.png?width=1920&format=jpg`;
+    // 2. 8K 360-degree equirectangular tonemapped panorama -> rectilinear 1920x1080 crop
+    // Never fall back to cdn.polyhaven.com/asset_img/primary or /thumbs (3D sphere renders).
+    if (allowEquirectConversion && out.length === 0) {
+      const tmNode =
+        files?.tonemapped ??
+        files?.hdri?.['8k']?.tonemapped ??
+        files?.hdri?.['4k']?.tonemapped;
+      const rawTmUrl = typeof tmNode?.url === 'string' ? tmNode.url.trim() : '';
+      const tmSize = typeof tmNode?.size === 'number' ? tmNode.size : 0;
+      const safeTmUrl = sanitizeWallpaperImageUrl(rawTmUrl.replace(/^http:\/\//i, 'https://'));
 
-    const safeHdriPreview = sanitizeWallpaperImageUrl(
-      pickedTm.replace(/^http:\/\//i, 'https://')
-    );
-    if (safeHdriPreview && safeHdriPreview.startsWith('https://')) {
-      const dims = await probeImageDimensions(safeHdriPreview, 4500);
-      if (dims && isWidescreenHdDimensions(dims.width, dims.height)) {
-        out.push({
-          id: `ph-${slug}`,
-          title: titleBase,
-          creator,
-          licenseLabel: 'CC0',
-          imageUrl: safeHdriPreview,
-          previewUrl: previewThumb,
-          sourceUrl,
-          width: dims.width,
-          height: dims.height,
-          sourceName: 'Poly Haven',
-        });
+      if (
+        safeTmUrl &&
+        safeTmUrl.startsWith('https://') &&
+        !isPolyHavenSphereRenderUrl(safeTmUrl) &&
+        (tmSize === 0 || tmSize <= POLYHAVEN_MAX_SOURCE_BYTES)
+      ) {
+        // Fast byte-range JPEG header gate rejects < 7680x3840 sources before full download
+        const preDims = await probeRemoteJpegDimensionsRange(safeTmUrl, 4500);
+        if (!preDims || isValidEquirectangularSize(preDims.width, preDims.height)) {
+          const cropRef = await ensurePolyHavenCropResolved(slug, safeTmUrl);
+          if (cropRef) {
+            const preview = getPolyHavenCropPreviewUrl(slug) || cropRef;
+            out.push({
+              id: `ph-${slug}`,
+              title: titleBase,
+              creator,
+              licenseLabel: 'CC0',
+              imageUrl: cropRef,
+              previewUrl: preview,
+              sourceUrl,
+              width: 1920,
+              height: 1080,
+              sourceName: 'Poly Haven',
+            });
+          }
+        }
       }
     }
   } catch {
-    // Fallback cleanly to Poly Haven CDN primary landscape render if /files/{slug} fails
-    const primaryUrl = `https://cdn.polyhaven.com/asset_img/primary/${encodeURIComponent(
-      slug
-    )}.png?width=1920&format=jpg`;
-    const dims = await probeImageDimensions(primaryUrl, 4000);
-    if (dims && isWidescreenHdDimensions(dims.width, dims.height)) {
-      out.push({
-        id: `ph-${slug}`,
-        title: titleBase,
-        creator,
-        licenseLabel: 'CC0',
-        imageUrl: primaryUrl,
-        previewUrl: previewThumb,
-        sourceUrl,
-        width: dims.width,
-        height: dims.height,
-        sourceName: 'Poly Haven',
-      });
-    }
+    // Exclude asset on metadata or decoding failure; never serve sphere renders
   }
 
   return out;
@@ -779,6 +932,15 @@ async function searchPolyHaven(query: string, page = 1): Promise<SearchImageResu
     if (!allowIndoor && (cats.includes('indoor') || cats.includes('studio'))) {
       continue;
     }
+    if (
+      isExplicitOrUnsafeCandidate({
+        title: entry.meta.name ?? entry.slug,
+        tags: [...cats, ...(entry.meta.tags ?? [])],
+        sourceName: 'Poly Haven',
+      })
+    ) {
+      continue;
+    }
     const haystack = [
       entry.slug.replace(/_/g, ' '),
       entry.meta.name ?? '',
@@ -794,7 +956,7 @@ async function searchPolyHaven(query: string, page = 1): Promise<SearchImageResu
     }
     if (hits === 0) continue;
     const bonus =
-      (entry.meta.backplates ? 1.5 : 0) +
+      (entry.meta.backplates ? 3.5 : 0) +
       (cats.includes('skies') || cats.includes('nature') || cats.includes('outdoor') ? 0.5 : 0);
     scored.push({ slug: entry.slug, meta: entry.meta, score: hits * 10 + bonus });
   }
@@ -804,7 +966,17 @@ async function searchPolyHaven(query: string, page = 1): Promise<SearchImageResu
   const startIdx = Math.max(0, page - 1) * perPage;
   const top = scored.slice(startIdx, startIdx + perPage);
   if (top.length === 0) return [];
-  const batches = await Promise.all(top.map((item) => resolvePolyHavenVisuals(item.slug, item.meta)));
+
+  // Limit heavy 8K panorama conversion to at most 3 non-backplate candidates per search page
+  let equirectBudget = 3;
+  const jobs = top.map((item) => {
+    const allowEquirect = Boolean(item.meta.backplates) || equirectBudget-- > 0;
+    return resolvePolyHavenVisuals(item.slug, item.meta, {
+      allowEquirectConversion: allowEquirect,
+    });
+  });
+
+  const batches = await Promise.all(jobs);
   return batches.flat().slice(0, 10);
 }
 
@@ -843,21 +1015,40 @@ export async function fetchPolyHavenCatalogItems(
     const matches = catalog.filter(({ slug, meta }) => {
       const cats = (meta.categories ?? []).map((c) => c.toLowerCase());
       if (cats.includes('indoor') || cats.includes('studio')) return false;
+      if (
+        isExplicitOrUnsafeCandidate({
+          title: meta.name ?? slug,
+          tags: [...cats, ...(meta.tags ?? [])],
+          sourceName: 'Poly Haven',
+        })
+      ) {
+        return false;
+      }
       const hay = [slug.replace(/_/g, ' '), meta.name ?? '', ...cats, ...(meta.tags ?? [])]
         .join(' ')
         .toLowerCase();
       return needles.some((kw) => hay.includes(kw));
     });
 
+    matches.sort((a, b) => Number(Boolean(b.meta.backplates)) - Number(Boolean(a.meta.backplates)));
+
     if (matches.length === 0) return [];
-    const offset = (step * 4) % matches.length;
+    const offset = (step * 3) % matches.length;
     const picked: Array<{ slug: string; meta: PolyHavenAssetMeta }> = [];
-    for (let i = 0; i < Math.min(4, matches.length); i += 1) {
+    for (let i = 0; i < Math.min(3, matches.length); i += 1) {
       picked.push(matches[(offset + i) % matches.length]);
     }
 
+    let equirectBudget = 2;
     const visuals = (
-      await Promise.all(picked.map((entry) => resolvePolyHavenVisuals(entry.slug, entry.meta)))
+      await Promise.all(
+        picked.map((entry) => {
+          const allowEquirect = Boolean(entry.meta.backplates) || equirectBudget-- > 0;
+          return resolvePolyHavenVisuals(entry.slug, entry.meta, {
+            allowEquirectConversion: allowEquirect,
+          });
+        })
+      )
     ).flat();
 
     const metaBySlug = new Map(picked.map((p) => [p.slug, p.meta]));
@@ -886,7 +1077,7 @@ export async function searchWidescreenPublicImages(
   selectedSources?: SearchArchiveName[]
 ): Promise<SearchImagesResponse> {
   const query = sanitizeWallpaperText(rawQuery, 100);
-  if (!query) {
+  if (!query || isSearchQueryBlocked(query)) {
     return { results: [], activeSources: [], failedSources: [] };
   }
   const safePage = Math.max(1, Math.floor(page));
