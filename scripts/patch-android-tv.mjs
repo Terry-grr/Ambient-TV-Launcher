@@ -345,6 +345,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 @CapacitorPlugin(
@@ -2147,6 +2148,358 @@ public class TvSystemSettingsPlugin extends Plugin {
                 // Ignore delete errors
             }
         }
+        call.resolve();
+    }
+
+    private String sanitizeWeatherTagCode(String raw) {
+        if (raw == null) return null;
+        String clean = raw.trim().toLowerCase(Locale.US);
+        if ("none".equals(clean) || "clear".equals(clean) || "cloudy".equals(clean)
+            || "rainy".equals(clean) || "stormy".equals(clean)
+            || "snowy".equals(clean) || "foggy".equals(clean)) {
+            return clean;
+        }
+        return null;
+    }
+
+    private boolean isSafeRemoteHttpUrl(String rawUrl) {
+        if (rawUrl == null) return false;
+        String trimmed = rawUrl.trim();
+        String lower = trimmed.toLowerCase(Locale.US);
+        if (!(lower.startsWith("https://") || lower.startsWith("http://"))) return false;
+        if (trimmed.length() < 10 || trimmed.length() > 2048 || trimmed.contains(" ")) return false;
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            if (c < 32 || c == 127) return false;
+        }
+        return true;
+    }
+
+    private String buildQrImageSearchHtml(String token, String defaultAlbum, String defaultQuery) {
+        String safePath = "/s/" + escapeHtmlText(token);
+        String safeAlbum = escapeHtmlText(defaultAlbum != null ? defaultAlbum : "");
+        String safeQuery = escapeHtmlText(defaultQuery != null ? defaultQuery : "");
+        return "<!doctype html><html lang=\\"en\\"><head>"
+            + "<meta charset=\\"utf-8\\">"
+            + "<meta name=\\"viewport\\" content=\\"width=device-width,initial-scale=1\\">"
+            + "<title>Search TV Backdrops</title>"
+            + "<style>"
+            + "*{box-sizing:border-box;}"
+            + "body{margin:0;padding:16px;background:#07080A;color:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;}"
+            + ".wrap{max-width:680px;margin:0 auto;display:flex;flex-direction:column;gap:14px;}"
+            + ".card{background:#111520;border:1px solid rgba(255,255,255,.15);border-radius:18px;padding:16px;}"
+            + "h1{margin:0 0 4px;font-size:19px;font-weight:600;}"
+            + "p{margin:0 0 12px;font-size:13px;line-height:1.45;color:rgba(248,250,252,.72);}"
+            + "input[type=text]{width:100%;min-height:44px;border-radius:12px;border:1px solid rgba(255,255,255,.22);background:#07080A;color:#fff;padding:10px 12px;font-size:15px;}"
+            + ".row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;}"
+            + "button{min-height:44px;border-radius:12px;border:none;font-size:13px;font-weight:600;cursor:pointer;padding:10px 14px;flex:1;}"
+            + ".pri{background:#fff;color:#07080A;}.sec{background:rgba(255,255,255,.1);color:#fff;border:1px solid rgba(255,255,255,.18);}"
+            + ".tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;}"
+            + ".tag{flex:0 0 auto;min-height:36px;padding:6px 11px;border-radius:10px;font-size:12px;background:rgba(255,255,255,.07);color:rgba(248,250,252,.82);border:1px solid rgba(255,255,255,.16);}"
+            + ".tag.on{background:#fff;color:#07080A;border-color:#fff;}"
+            + ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-top:12px;}"
+            + ".item{position:relative;border-radius:14px;overflow:hidden;border:2px solid rgba(255,255,255,.14);background:#090B10;cursor:pointer;}"
+            + ".item.sel{border-color:#fff;box-shadow:0 0 0 2px rgba(255,255,255,.22);}"
+            + ".item img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:#10141E;}"
+            + ".chk{position:absolute;top:8px;right:8px;width:24px;height:24px;border-radius:8px;border:2px solid #fff;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;color:#07080A;}"
+            + ".item.sel .chk{background:#fff;}"
+            + ".meta{padding:8px 10px;font-size:11px;color:rgba(248,250,252,.72);}"
+            + ".title{font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:2px;}"
+            + ".sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:rgba(248,250,252,.58);}"
+            + ".st{margin-top:10px;font-size:13px;color:#93C5FD;min-height:18px;}"
+            + ".err{color:#FCD34D;}.ok{color:#6EE7B7;}"
+            + "</style></head><body><div class=\\"wrap\\">"
+            + "<div class=\\"card\\">"
+            + "<h1>Search Widescreen Backdrops</h1>"
+            + "<p>Send a search phrase to your TV screen, or search Wikimedia, Openverse, Poly Haven (CC0) &amp; open museums right here for 1280×720+ free-use images · Powered by Poly Haven.</p>"
+            + "<input id=\\"q\\" type=\\"text\\" maxlength=\\"100\\" value=\\"" + safeQuery + "\\" placeholder=\\"e.g. aurora borealis, autumn mountain, nebula\\" aria-label=\\"Search keywords\\">"
+            + "<div class=\\"row\\">"
+            + "<button type=\\"button\\" id=\\"btnTv\\" class=\\"sec\\">Search on TV</button>"
+            + "<button type=\\"button\\" id=\\"btnPhone\\" class=\\"pri\\">Search on Phone</button>"
+            + "</div>"
+            + "<div style=\\"margin-top:12px\\">"
+            + "<input id=\\"alb\\" type=\\"text\\" maxlength=\\"48\\" value=\\"" + safeAlbum + "\\" placeholder=\\"Album name (optional, e.g. Autumn)\\" aria-label=\\"Album name\\">"
+            + "<div id=\\"tags\\" class=\\"tags\\"></div>"
+            + "</div>"
+            + "<div id=\\"st\\" class=\\"st\\"></div>"
+            + "</div>"
+            + "<div id=\\"resCard\\" class=\\"card\\" style=\\"display:none\\">"
+            + "<div class=\\"row\\" style=\\"margin-top:0;align-items:center\\">"
+            + "<span id=\\"cnt\\" style=\\"font-size:13px;font-weight:600;flex:1\\">0 results</span>"
+            + "<button type=\\"button\\" id=\\"btnAll\\" class=\\"sec\\" style=\\"flex:0 0 auto;min-height:36px;padding:6px 12px\\">Select All</button>"
+            + "<button type=\\"button\\" id=\\"btnSend\\" class=\\"pri\\" style=\\"flex:0 0 auto;min-height:36px;padding:6px 14px\\">Send Selected (0)</button>"
+            + "</div>"
+            + "<div id=\\"grid\\" class=\\"grid\\"></div>"
+            + "</div></div>"
+            + "<script>"
+            + "var PATH='" + safePath + "';"
+            + "var qEl=document.getElementById('q'),albEl=document.getElementById('alb'),stEl=document.getElementById('st'),gridEl=document.getElementById('grid'),resCard=document.getElementById('resCard'),cntEl=document.getElementById('cnt'),btnSend=document.getElementById('btnSend'),btnAll=document.getElementById('btnAll');"
+            + "var weatherOpts=[['none','Always Eligible'],['clear','Sunny'],['cloudy','Cloudy'],['rainy','Rainy'],['stormy','Stormy'],['snowy','Snowy'],['foggy','Foggy']];"
+            + "var wTags=['none'],results=[],sel={};"
+            + "function msg(t,c){stEl.className='st '+(c||'');stEl.textContent=t;}"
+            + "function renderTags(){var box=document.getElementById('tags');box.innerHTML='';weatherOpts.forEach(function(o){var b=document.createElement('button');b.type='button';b.className='tag'+(wTags.indexOf(o[0])>=0?' on':'');b.textContent=o[1];b.onclick=function(){if(o[0]==='none'){wTags=['none'];}else{var arr=wTags.filter(function(x){return x!=='none';});var idx=arr.indexOf(o[0]);if(idx>=0)arr.splice(idx,1);else arr.push(o[0]);wTags=arr.length?arr:['none'];}renderTags();};box.appendChild(b);});}"
+            + "renderTags();"
+            + "function isWide(w,h){if(!(w>=1280&&h>=720))return false;var r=w/h;if(r<1.25||r>2.45)return false;return Math.min(h,Math.round(w*9/16))>=720;}"
+            + "function httpsUrl(u){u=String(u||'');return u.toLowerCase().indexOf('http://')===0?'https://'+u.slice(7):u;}"
+            + "function cleanTxt(s,m){return String(s||'').replace(/<[^>]+>/g,' ').replace(/&amp;/gi,'&').replace(/\\\\s+/g,' ').trim().slice(0,m);}"
+            + "function normLic(raw){var l=cleanTxt(raw,40).toLowerCase();if(!l||/\\\\b(nc|nd|non-commercial|noncommercial|no-derivatives|all rights reserved|fair use|non-free|restricted)\\\\b/.test(l)||(l.indexOf('copyrighted')>=0&&l.indexOf('copyrighted free use')<0))return null;if(l.indexOf('cc0')>=0)return 'CC0';if(l.indexOf('public domain')>=0||l==='pd'||l==='pdm'||l.indexOf('no known copyright')>=0)return 'Public Domain';if(/cc[\\\\s-]*by/.test(l))return cleanTxt(raw,24);if(l.indexOf('gfdl')>=0)return 'GFDL';return null;}"
+            + "function updateSendBtn(){var n=Object.keys(sel).filter(function(k){return sel[k];}).length;btnSend.textContent='Send Selected ('+n+')';btnSend.disabled=n===0;}"
+            + "function renderGrid(){gridEl.innerHTML='';cntEl.textContent=results.length+' landscape HD results';resCard.style.display=results.length?'block':'none';results.forEach(function(r){var d=document.createElement('div');d.className='item'+(sel[r.id]?' sel':'');d.innerHTML='<img loading=\\"lazy\\" referrerpolicy=\\"no-referrer\\" alt=\\"\\"><div class=\\"chk\\">'+(sel[r.id]?'✓':'')+'</div><div class=\\"meta\\"><div class=\\"title\\"></div><div class=\\"sub\\"></div></div>';var im=d.querySelector('img');im.onerror=function(){if(r.url&&im.dataset.fb!=='1'&&im.src!==r.url){im.dataset.fb='1';im.src=r.url;}else{im.style.opacity='0.15';}};im.src=r.previewUrl;d.querySelector('.title').textContent=r.title;d.querySelector('.sub').textContent=r.sourceName+' · '+r.width+'×'+r.height+' · '+r.licenseLabel;d.onclick=function(){sel[r.id]=!sel[r.id];renderGrid();};gridEl.appendChild(d);});updateSendBtn();}"
+            + "btnAll.onclick=function(){var allSel=results.length>0&&results.every(function(r){return sel[r.id];});results.forEach(function(r){sel[r.id]=!allSel;});renderGrid();};"
+            + "document.getElementById('btnTv').onclick=function(){var q=cleanTxt(qEl.value,100);if(!q){msg('Enter search keywords first.','err');return;}msg('Sending query to TV...');fetch(PATH,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'query',query:q,album:cleanTxt(albEl.value,48),weatherTags:wTags})}).then(function(r){return r.json();}).then(function(d){if(d&&d.ok)msg('Sent! Results are now loading on your TV.','ok');else msg((d&&d.error)||'Failed to send.','err');}).catch(function(){msg('Connection lost. Check Wi-Fi.','err');});};"
+            + "function wmThumb960(raw){var ix=raw.lastIndexOf('/');if(ix<0)return raw;var fn=raw.slice(ix+1).replace(/^[0-9]+px-/,'960px-');return raw.slice(0,ix+1)+fn;}"
+            + "function searchWm(q){var u='https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch='+encodeURIComponent(q+' filetype:bitmap filew:>1279')+'&gsrnamespace=6&gsrlimit=24&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1920&format=json&origin=*';return fetch(u).then(function(r){return r.json();}).then(function(d){var o=[];Object.values((d&&d.query&&d.query.pages)||{}).forEach(function(p){var info=p.imageinfo&&p.imageinfo[0];if(!info||!isWide(info.width,info.height))return;if(info.mime!=='image/jpeg'&&info.mime!=='image/webp'&&info.mime!=='image/png')return;var lic=normLic(info.extmetadata&&info.extmetadata.LicenseShortName&&info.extmetadata.LicenseShortName.value);if(!lic)return;var raw=httpsUrl((info.thumburl||info.url||'').split('?')[0]);if(!raw)return;var t=cleanTxt(p.title.replace(/^File:/,'').replace(/[.][^.]+$/,'').replace(/_/g,' '),80);if(!t)return;o.push({id:'wm-'+p.pageid,title:t,creator:cleanTxt(info.extmetadata&&info.extmetadata.Artist&&info.extmetadata.Artist.value,64)||'Wikimedia Commons',licenseLabel:lic,url:raw,previewUrl:raw.indexOf('/thumb/')>=0?wmThumb960(raw):raw,sourceUrl:info.descriptionurl||raw,width:Math.min(info.width,1920),height:Math.round((Math.min(info.width,1920)*info.height)/info.width),sourceName:'Wikimedia Commons'});});return o;}).catch(function(){return [];});}"
+            + "function searchOv(q){var u='https://api.openverse.org/v1/images/?q='+encodeURIComponent(q)+'&size=large&license=cc0,pdm,by,by-sa&page_size=28&mature=false';return fetch(u).then(function(r){return r.json();}).then(function(d){var o=[];(d&&d.results||[]).forEach(function(e){if(!e||!e.url||!isWide(e.width,e.height))return;var lic=normLic((e.license||'')+' '+(e.license_version||''));if(!lic)return;o.push({id:'ov-'+e.id,title:cleanTxt(e.title,80)||'Openverse Image',creator:cleanTxt(e.creator,64)||'Openverse Contributor',licenseLabel:lic,url:e.url,previewUrl:e.thumbnail||e.url,sourceUrl:e.foreign_landing_url||e.url,width:e.width,height:e.height,sourceName:'Openverse'});});return o;}).catch(function(){return [];});}"
+            + "function searchCma(q){var u='https://openaccess-api.clevelandart.org/api/artworks/?has_image=1&cc0=1&q='+encodeURIComponent(q)+'&limit=24';return fetch(u).then(function(r){return r.json();}).then(function(d){var o=[];(d&&d.data||[]).forEach(function(a){var img=a.images&&(a.images.print||a.images.web);var web=a.images&&a.images.web;if(!img||!img.url||!isWide(Number(img.width),Number(img.height)))return;o.push({id:'cma-'+a.id,title:cleanTxt(a.title,80)||'Artwork',creator:cleanTxt(a.creators&&a.creators[0]&&a.creators[0].description,64)||'Cleveland Museum of Art',licenseLabel:'CC0',url:httpsUrl(img.url),previewUrl:httpsUrl((web&&web.url)||img.url),sourceUrl:a.url||('https://www.clevelandart.org/art/'+a.id),width:Number(img.width),height:Number(img.height),sourceName:'Cleveland Museum'});});return o;}).catch(function(){return [];});}"
+            + "function searchArtic(q){var u='https://api.artic.edu/api/v1/artworks/search?q='+encodeURIComponent(q)+'&query%5Bterm%5D%5Bis_public_domain%5D=true&limit=24&fields=id,title,artist_display,image_id,thumbnail';return fetch(u).then(function(r){return r.json();}).then(function(d){var rawB=(d&&d.config&&d.config.iiif_url)||'https://www.artic.edu/iiif/2';var b=rawB.replace(new RegExp('/+$'),'');var o=[];(d&&d.data||[]).forEach(function(a){var t=a.thumbnail;if(!a.image_id||!t||!isWide(Number(t.width),Number(t.height)))return;var origW=Number(t.width),origH=Number(t.height),w=origW>=1686?1686:origW,h=Math.round((w*origH)/origW),seg=origW>=1686?'1686,':'full';o.push({id:'artic-'+a.id,title:cleanTxt(a.title,80)||'Artwork',creator:cleanTxt(String(a.artist_display||'').split(String.fromCharCode(10))[0],64)||'Art Institute of Chicago',licenseLabel:'CC0',url:b+'/'+encodeURIComponent(a.image_id)+'/full/'+seg+'/0/default.jpg',previewUrl:b+'/'+encodeURIComponent(a.image_id)+'/full/843,/0/default.jpg',sourceUrl:'https://www.artic.edu/artworks/'+a.id,width:w,height:h,sourceName:'Art Institute of Chicago'});});return o;}).catch(function(){return [];});}"
+            + "function probeImg(u){return new Promise(function(res){var i=new Image();i.referrerPolicy='no-referrer';var t=setTimeout(function(){res(null);},4000);i.onload=function(){clearTimeout(t);res(i.naturalWidth>0?{w:i.naturalWidth,h:i.naturalHeight}:null);};i.onerror=function(){clearTimeout(t);res(null);};i.src=u;});}"
+            + "function getPhPlates(n,dp,acc){if(!n||typeof n!=='object'||dp>4||acc.length>=2)return;if(typeof n.url==='string'){if(/[.](jpe?g|webp|png)([?].*)?$/i.test(n.url)&&(!n.size||n.size<=14000000))acc.push(httpsUrl(n.url));return;}Object.keys(n).forEach(function(k){if(!/^(raw|dng|cr2|arw|nef|exr|hdr|zip)$/i.test(k))getPhPlates(n[k],dp+1,acc);});}"
+            + "function searchPh(q){var p=window._phCat?Promise.resolve(window._phCat):fetch('https://api.polyhaven.com/assets?type=hdris').then(function(r){return r.json();}).then(function(d){window._phCat=Object.keys(d||{}).map(function(k){return{s:k,m:d[k]};});return window._phCat;});return p.then(function(cat){var toks=q.toLowerCase().split(/[\\\\s,]+/).filter(function(t){return t.length>=2;});if(!toks.length)return[];var allowIn=toks.some(function(t){return/^(indoor|studio|interior|room|loft|warehouse)$/.test(t);});var sc=[];cat.forEach(function(e){var cats=(e.m.categories||[]).map(function(c){return c.toLowerCase();});if(!allowIn&&(cats.indexOf('indoor')>=0||cats.indexOf('studio')>=0))return;var hay=(e.s.replace(/_/g,' ')+' '+(e.m.name||'')+' '+cats.join(' ')+' '+(e.m.tags||[]).join(' ')).toLowerCase();var h=0;toks.forEach(function(t){if(hay.indexOf(t)>=0)h++;});if(h>0)sc.push({s:e.s,m:e.m,sc:h*10+(e.m.backplates?1.5:0)});});sc.sort(function(a,b){return b.sc-a.sc;});return Promise.all(sc.slice(0,5).map(function(it){var s=it.s,m=it.m,auth=Object.keys(m.authors||{}).slice(0,2).join(', ');var cr=cleanTxt((auth?auth+' · ':'')+'Poly Haven',64);var th=m.thumbnail_url||('https://cdn.polyhaven.com/asset_img/thumbs/'+encodeURIComponent(s)+'.png?width=960&format=jpg');var sr='https://polyhaven.com/a/'+encodeURIComponent(s);return fetch('https://api.polyhaven.com/files/'+encodeURIComponent(s)).then(function(r){return r.json();}).then(function(f){var out=[],ps=[];if(f&&f.backplates)getPhPlates(f.backplates,0,ps);var jobs=ps.map(function(u,ix){return probeImg(u).then(function(dm){if(dm&&isWide(dm.w,dm.h))out.push({id:'ph-'+s+'-bp-'+ix,title:cleanTxt(m.name||s,68)+' (Backplate)',creator:cr,licenseLabel:'CC0',url:u,previewUrl:u,sourceUrl:sr,width:dm.w,height:dm.h,sourceName:'Poly Haven'});});});var h2=f&&f.hdri&&f.hdri['2k']&&f.hdri['2k'].tonemapped&&f.hdri['2k'].tonemapped.url;var tu=h2||('https://cdn.polyhaven.com/asset_img/primary/'+encodeURIComponent(s)+'.png?width=1920&format=jpg');jobs.push(probeImg(tu).then(function(dm){if(dm&&isWide(dm.w,dm.h))out.push({id:'ph-'+s,title:cleanTxt(m.name||s,72),creator:cr,licenseLabel:'CC0',url:tu,previewUrl:th,sourceUrl:sr,width:dm.w,height:dm.h,sourceName:'Poly Haven'});}));return Promise.all(jobs).then(function(){return out;});}).catch(function(){return[];});})).then(function(bs){return[].concat.apply([],bs);});}).catch(function(){return [];});}"
+            + "document.getElementById('btnPhone').onclick=function(){var q=cleanTxt(qEl.value,100);if(!q){msg('Enter search keywords first.','err');return;}msg('Searching open archives...');sel={};results=[];renderGrid();Promise.all([searchWm(q),searchOv(q),searchPh(q),searchCma(q),searchArtic(q)]).then(function(parts){var seen={},out=[];var maxL=Math.max.apply(null,parts.map(function(p){return p.length;}).concat([0]));for(var i=0;i<maxL;i++){for(var j=0;j<parts.length;j++){var it=parts[j][i];if(it&&!seen[it.url]){seen[it.url]=true;out.push(it);}}}results=out.slice(0,44);renderGrid();msg(results.length?'Tick the images you want, then tap Send Selected.':'No landscape HD matches (1280×720+ at 16:9) found. Try broader keywords.',results.length?'':'err');});};"
+            + "btnSend.onclick=function(){var picked=results.filter(function(r){return sel[r.id];});if(!picked.length)return;btnSend.disabled=true;msg('Importing '+picked.length+' images to TV...');fetch(PATH,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'batch',album:cleanTxt(albEl.value,48),weatherTags:wTags,items:picked})}).then(function(r){return r.json();}).then(function(d){if(d&&d.ok){msg('Added '+picked.length+' image'+(picked.length===1?'':'s')+' to your TV!','ok');}else{btnSend.disabled=false;msg((d&&d.error)||'Failed to import.','err');}}).catch(function(){btnSend.disabled=false;msg('Connection lost. Check Wi-Fi.','err');});};"
+            + "</script></body></html>";
+    }
+
+    private void handleQrImageSearchClient(Socket client, ServerSocket expectedSocket, String expectedToken, String defaultAlbum, String defaultQuery) {
+        try {
+            client.setSoTimeout(8000);
+            InputStream rawIn = new BufferedInputStream(client.getInputStream());
+            OutputStream out = client.getOutputStream();
+
+            ByteArrayOutputStream headerBuf = new ByteArrayOutputStream();
+            int b;
+            int headerLimit = 8192;
+            boolean headersEnded = false;
+            while (headerBuf.size() < headerLimit && (b = rawIn.read()) != -1) {
+                headerBuf.write(b);
+                int sz = headerBuf.size();
+                byte[] arr = headerBuf.toByteArray();
+                if (sz >= 4 && arr[sz - 4] == '\\r' && arr[sz - 3] == '\\n' && arr[sz - 2] == '\\r' && arr[sz - 1] == '\\n') {
+                    headersEnded = true;
+                    break;
+                }
+            }
+            if (!headersEnded) {
+                writeHttpResponse(out, 400, "Bad Request", "text/plain; charset=utf-8", "Malformed request");
+                return;
+            }
+
+            String headerText = new String(headerBuf.toByteArray(), StandardCharsets.ISO_8859_1);
+            String[] lines = headerText.split("\\r\\n");
+            if (lines.length == 0) {
+                writeHttpResponse(out, 400, "Bad Request", "text/plain; charset=utf-8", "Bad request");
+                return;
+            }
+            String[] reqParts = lines[0].split(" ");
+            if (reqParts.length < 2) {
+                writeHttpResponse(out, 400, "Bad Request", "text/plain; charset=utf-8", "Bad request line");
+                return;
+            }
+            String method = reqParts[0].toUpperCase(Locale.US);
+            String rawPath = reqParts[1];
+            int qIdx = rawPath.indexOf('?');
+            String path = qIdx >= 0 ? rawPath.substring(0, qIdx) : rawPath;
+
+            String expectedPath = "/s/" + expectedToken;
+            if (!expectedPath.equals(path)) {
+                writeHttpResponse(out, 403, "Forbidden", "text/plain; charset=utf-8", "Invalid or expired QR search session.");
+                return;
+            }
+
+            if ("GET".equals(method)) {
+                if (qrSessionConsumed.get()) {
+                    writeHttpResponse(out, 410, "Gone", "text/plain; charset=utf-8", "QR search session already completed.");
+                    return;
+                }
+                writeHttpResponse(out, 200, "OK", "text/html; charset=utf-8", buildQrImageSearchHtml(expectedToken, defaultAlbum, defaultQuery));
+                return;
+            }
+
+            if (!"POST".equals(method)) {
+                writeHttpResponse(out, 405, "Method Not Allowed", "text/plain; charset=utf-8", "Method not allowed");
+                return;
+            }
+
+            int contentLength = 0;
+            for (int i = 1; i < lines.length; i++) {
+                int colon = lines[i].indexOf(':');
+                if (colon <= 0) continue;
+                String hName = lines[i].substring(0, colon).trim().toLowerCase(Locale.US);
+                String hVal = lines[i].substring(colon + 1).trim();
+                if ("content-length".equals(hName)) {
+                    try {
+                        contentLength = Integer.parseInt(hVal);
+                    } catch (NumberFormatException ignored) {
+                        contentLength = -1;
+                    }
+                }
+            }
+
+            if (contentLength <= 0 || contentLength > 131072) {
+                writeHttpResponse(out, 400, "Bad Request", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Invalid payload size.\\"}");
+                return;
+            }
+
+            byte[] bodyBytes = new byte[contentLength];
+            int readTotal = 0;
+            while (readTotal < contentLength) {
+                int r = rawIn.read(bodyBytes, readTotal, contentLength - readTotal);
+                if (r == -1) break;
+                readTotal += r;
+            }
+            String bodyStr = new String(bodyBytes, 0, readTotal, StandardCharsets.UTF_8);
+
+            JSONObject obj = new JSONObject(bodyStr);
+            String mode = obj.optString("mode", "query");
+            String album = sanitizeUploadMetaText(obj.optString("album", defaultAlbum), 48);
+
+            JSArray cleanWeatherTags = new JSArray();
+            JSONArray rawTags = obj.optJSONArray("weatherTags");
+            if (rawTags != null) {
+                for (int i = 0; i < rawTags.length(); i++) {
+                    String wt = sanitizeWeatherTagCode(rawTags.optString(i, ""));
+                    if (wt != null) {
+                        cleanWeatherTags.put(wt);
+                    }
+                }
+            }
+            if (cleanWeatherTags.length() == 0) {
+                cleanWeatherTags.put("none");
+            }
+
+            JSObject eventData = new JSObject();
+            eventData.put("token", expectedToken);
+            eventData.put("album", album);
+            eventData.put("weatherTags", cleanWeatherTags);
+
+            if ("batch".equals(mode)) {
+                JSONArray rawItems = obj.optJSONArray("items");
+                if (rawItems == null || rawItems.length() == 0) {
+                    writeHttpResponse(out, 400, "Bad Request", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Select at least one valid image.\\"}");
+                    return;
+                }
+                JSArray cleanItems = new JSArray();
+                int limit = Math.min(rawItems.length(), 36);
+                for (int i = 0; i < limit; i++) {
+                    JSONObject item = rawItems.optJSONObject(i);
+                    if (item == null) continue;
+                    String url = item.optString("url", "").trim();
+                    if (!isSafeRemoteHttpUrl(url)) continue;
+                    String srcUrl = item.optString("sourceUrl", "").trim();
+                    if (!isSafeRemoteHttpUrl(srcUrl)) srcUrl = url;
+                    String title = sanitizeUploadMetaText(item.optString("title", "Custom Backdrop"), 80);
+                    String creator = sanitizeUploadMetaText(item.optString("creator", "Web Image"), 64);
+                    String lic = sanitizeUploadMetaText(item.optString("licenseLabel", ""), 24);
+                    JSObject cleanObj = new JSObject();
+                    cleanObj.put("url", url);
+                    cleanObj.put("sourceUrl", srcUrl);
+                    cleanObj.put("title", title.isEmpty() ? "Custom Backdrop" : title);
+                    cleanObj.put("creator", creator.isEmpty() ? "Web Image" : creator);
+                    if (!lic.isEmpty()) cleanObj.put("licenseLabel", lic);
+                    cleanItems.put(cleanObj);
+                }
+                if (cleanItems.length() == 0) {
+                    writeHttpResponse(out, 400, "Bad Request", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"No valid https:// or http:// image URLs found.\\"}");
+                    return;
+                }
+                if (!qrSessionConsumed.compareAndSet(false, true)) {
+                    writeHttpResponse(out, 410, "Gone", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"This QR session was already used.\\"}");
+                    return;
+                }
+                eventData.put("mode", "batch");
+                eventData.put("items", cleanItems);
+            } else {
+                String cleanQuery = sanitizeUploadMetaText(obj.optString("query", ""), 100);
+                if (cleanQuery.isEmpty()) {
+                    writeHttpResponse(out, 400, "Bad Request", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Enter search keywords.\\"}");
+                    return;
+                }
+                if (!qrSessionConsumed.compareAndSet(false, true)) {
+                    writeHttpResponse(out, 410, "Gone", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"This QR session was already used.\\"}");
+                    return;
+                }
+                eventData.put("mode", "query");
+                eventData.put("query", cleanQuery);
+            }
+
+            writeHttpResponse(out, 200, "OK", "application/json; charset=utf-8", "{\\"ok\\":true}");
+            notifyListeners("qrImageSearchReceived", eventData);
+
+            synchronized (qrLock) {
+                if (qrServerSocket == expectedSocket) {
+                    stopQrPasteInternal();
+                }
+            }
+        } catch (Throwable ignored) {
+            // Client timed out or disconnected
+        } finally {
+            try {
+                client.close();
+            } catch (Throwable ignored) {
+                // Ignore
+            }
+        }
+    }
+
+    @PluginMethod
+    public void startQrImageSearchSession(PluginCall call) {
+        stopQrPasteInternal();
+
+        final String cleanDefaultAlbum = sanitizeUploadMetaText(call.getString("defaultAlbum", ""), 48);
+        final String cleanDefaultQuery = sanitizeUploadMetaText(call.getString("defaultQuery", ""), 100);
+
+        InetAddress lanAddr = resolveLocalLanIpv4();
+        if (lanAddr == null) {
+            call.reject("No active Wi-Fi or Ethernet IPv4 address found.");
+            return;
+        }
+
+        try {
+            final ServerSocket server = new ServerSocket(0, 8, lanAddr);
+            server.setSoTimeout(1500);
+            final String token = generateQrToken();
+            final int port = server.getLocalPort();
+            final String hostIp = lanAddr.getHostAddress();
+            final String sessionUrl = "http://" + hostIp + ":" + port + "/s/" + token;
+
+            Thread worker = new Thread(() -> {
+                while (!Thread.currentThread().isInterrupted() && !server.isClosed()) {
+                    try {
+                        final Socket client = server.accept();
+                        Thread handler = new Thread(() -> handleQrImageSearchClient(client, server, token, cleanDefaultAlbum, cleanDefaultQuery));
+                        handler.setDaemon(true);
+                        handler.start();
+                    } catch (SocketTimeoutException ignored) {
+                        // Loop check
+                    } catch (Throwable ignored) {
+                        break;
+                    }
+                }
+            }, "TvQrImageSearchServer");
+            worker.setDaemon(true);
+
+            synchronized (qrLock) {
+                qrServerSocket = server;
+                qrServerThread = worker;
+                qrSessionConsumed.set(false);
+            }
+            worker.start();
+
+            JSObject res = new JSObject();
+            res.put("url", sessionUrl);
+            res.put("token", token);
+            res.put("ip", hostIp);
+            res.put("port", port);
+            call.resolve(res);
+        } catch (Exception ex) {
+            stopQrPasteInternal();
+            call.reject("Unable to start local QR search server", ex);
+        }
+    }
+
+    @PluginMethod
+    public void stopQrImageSearchSession(PluginCall call) {
+        stopQrPasteInternal();
         call.resolve();
     }
 }

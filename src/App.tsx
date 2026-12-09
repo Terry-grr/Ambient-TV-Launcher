@@ -2908,6 +2908,67 @@ export default function App() {
             }));
             setActiveWallpaperId(item.id);
           }}
+          onAddCustomUrlBatch={(items, album, weatherTags) => {
+            if (!Array.isArray(items) || items.length === 0) return;
+            const cleanAlbum = normalizeAlbumName(album);
+            const albumKey = getAlbumPoolKey(cleanAlbum);
+            const specificTags = (weatherTags ?? []).filter((t) => t !== 'none');
+            const finalTags: WeatherTag[] = specificTags.length > 0 ? specificTags : ['none'];
+            const existingUrls = new Set(customUrlWallpapers.map((w) => w.imageUrl));
+            const baseStamp = Date.now();
+            const created: WallpaperItem[] = [];
+
+            items.forEach((entry, idx) => {
+              const rawUrl = (entry.url || '').trim();
+              if (!isSafeHttpUrl(rawUrl) || existingUrls.has(rawUrl)) return;
+              existingUrls.add(rawUrl);
+              const cleanTitle = sanitizeWallpaperText(entry.title, 80) || 'Custom Backdrop';
+              const baseCreator = sanitizeWallpaperText(entry.creator, 64) || 'Web Image';
+              const lic = sanitizeWallpaperText(entry.licenseLabel, 24);
+              const creatorWithLic =
+                lic && !baseCreator.toLowerCase().includes(lic.toLowerCase())
+                  ? sanitizeWallpaperText(`${baseCreator} · ${lic}`, 64) || baseCreator
+                  : baseCreator;
+              const safeSource =
+                entry.sourceUrl && isSafeHttpUrl(entry.sourceUrl) ? entry.sourceUrl : rawUrl;
+              created.push({
+                id: `url-${baseStamp}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+                title: cleanTitle,
+                creator: creatorWithLic,
+                ...(cleanAlbum ? { album: cleanAlbum } : {}),
+                sourceUrl: safeSource,
+                imageUrl: rawUrl,
+                sourceType: 'custom-urls',
+                weatherTags: finalTags,
+              });
+            });
+
+            if (created.length === 0) return;
+
+            setCustomUrlWallpapers((prev) => [...prev, ...created]);
+            setSettings((s) => {
+              const nextWeatherMap = { ...s.wallpaperWeatherTags };
+              if (specificTags.length > 0) {
+                for (const item of created) {
+                  nextWeatherMap[item.id] = finalTags;
+                }
+              }
+              return {
+                ...s,
+                wallpaperWeatherTags: nextWeatherMap,
+                customAlbumPools: albumKey
+                  ? {
+                      ...s.customAlbumPools,
+                      [albumKey]: s.customAlbumPools[albumKey] ?? true,
+                    }
+                  : s.customAlbumPools,
+                slideshowPools: albumKey
+                  ? s.slideshowPools
+                  : { ...s.slideshowPools, 'custom-urls': true },
+              };
+            });
+            setActiveWallpaperId(created[0].id);
+          }}
           onRemoveCustomUrl={(id) => {
             const remaining = allWallpapers.filter((w) => w.id !== id);
             setCustomUrlWallpapers((prev) => prev.filter((u) => u.id !== id));

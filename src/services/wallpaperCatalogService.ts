@@ -2,6 +2,10 @@ import seedCatalogRaw from '../data/seedCatalog.json';
 import { CURATED_WALLPAPERS } from '../data/defaults';
 import { CuratedCategory, WallpaperItem, WeatherTag } from '../types/launcher';
 import { isSafeHttpUrl, sanitizeWallpaperImageUrl } from '../utils/urlValidation';
+import {
+  fetchPolyHavenCatalogItems,
+  normalizePermissiveLicense,
+} from './imageSearchService';
 
 const REMOTE_CACHE_KEY = 'ambient_tv_remote_catalog_v2';
 
@@ -157,7 +161,9 @@ async function fetchNasaCategory(
       out.push({
         id: `nasa-${category}-${meta.nasa_id}`,
         title: stripHtml(String(meta.title)).slice(0, 90),
-        creator: stripHtml(meta.center ? `NASA · ${meta.center}` : 'NASA Archive'),
+        creator: `${stripHtml(
+          meta.center ? `NASA · ${meta.center}` : 'NASA Archive'
+        )} · Public Domain`,
         sourceUrl,
         imageUrl: safeImage,
         sourceType: 'curated',
@@ -203,9 +209,10 @@ async function fetchCmaCategory(
       const safeSource =
         typeof art.url === 'string' && isSafeHttpUrl(art.url) ? art.url : fallbackSource;
       const title = stripHtml(String(art.title || 'Untitled Work')).slice(0, 90);
-      const creator = stripHtml(
+      const baseCreator = stripHtml(
         String(art.creators?.[0]?.description || art.culture?.[0] || 'Cleveland Museum of Art')
-      ).slice(0, 65);
+      ).slice(0, 56);
+      const creator = `${baseCreator} · CC0`;
       out.push({
         id: `cma-${category}-${art.id}`,
         title,
@@ -255,30 +262,42 @@ async function fetchWmSearch(
         mime?: string;
         width?: number;
         height?: number;
-        extmetadata?: { Artist?: { value?: string } };
+        extmetadata?: {
+          Artist?: { value?: string };
+          LicenseShortName?: { value?: string };
+        };
       }>;
     }>) {
-      const info = page.imageinfo?.[0];
-      if (!info?.thumburl) continue;
-      if (info.mime !== 'image/jpeg' && info.mime !== 'image/webp') continue;
-      if (!info.width || !info.height || info.width < 900 || info.width < info.height * 1.15) {
+      const meta = page.imageinfo?.[0];
+      if (!meta?.thumburl) continue;
+      if (meta.mime !== 'image/jpeg' && meta.mime !== 'image/webp' && meta.mime !== 'image/png') {
         continue;
       }
-      const safeImage = sanitizeWallpaperImageUrl(info.thumburl.split('?')[0]);
+      if (!meta.width || !meta.height || meta.width < 1280 || meta.height < 720) {
+        continue;
+      }
+      const ratio = meta.width / meta.height;
+      if (ratio < 1.25 || ratio > 2.45) continue;
+      const licenseLabel = normalizePermissiveLicense(
+        meta.extmetadata?.LicenseShortName?.value ?? ''
+      );
+      if (!licenseLabel) continue;
+      const safeImage = sanitizeWallpaperImageUrl(meta.thumburl.split('?')[0]);
       if (!safeImage) continue;
       const cleanTitle = stripHtml(
         page.title.replace(/^File:/, '').replace(/\.[^.]+$/, '').replace(/_/g, ' ')
       ).slice(0, 90);
       if (!cleanTitle || /chart|diagram|map|logo|icon|flag/i.test(cleanTitle)) continue;
 
-      const metaArtist = stripHtml(info.extmetadata?.Artist?.value ?? '');
-      const creator =
-        metaArtist && metaArtist.length <= 55 ? metaArtist : 'Wikimedia Commons Archive';
+      const metaArtist = stripHtml(meta.extmetadata?.Artist?.value ?? '');
+      const baseCreator =
+        metaArtist && metaArtist.length <= 50 ? metaArtist : 'Wikimedia Commons Archive';
+      const creator = `${baseCreator} · ${licenseLabel}`;
 
       const fallbackSource = `https://commons.wikimedia.org/wiki/${encodeURIComponent(page.title)}`;
       const safeSource =
-        typeof info.descriptionurl === 'string' && isSafeHttpUrl(info.descriptionurl)
-          ? info.descriptionurl
+        typeof meta.descriptionurl === 'string' && isSafeHttpUrl(meta.descriptionurl)
+          ? meta.descriptionurl
           : fallbackSource;
 
       out.push({
@@ -331,6 +350,18 @@ export async function refreshOpenArchiveCatalog(
   }
   if (shouldFetch('geometric')) {
     fastBatches.push(fetchCmaCategory('geometric', 'geometric', offset));
+  }
+  const polyHavenCats: CuratedCategory[] = [
+    'nature',
+    'landscape',
+    'seascapes',
+    'space',
+    'architecture',
+  ];
+  for (const phCat of polyHavenCats) {
+    if (shouldFetch(phCat)) {
+      fastBatches.push(fetchPolyHavenCatalogItems(phCat, step));
+    }
   }
 
   const fastResults = await Promise.all(fastBatches);

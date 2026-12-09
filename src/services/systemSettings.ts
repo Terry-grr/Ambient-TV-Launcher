@@ -2,6 +2,7 @@ import { Capacitor, PluginListenerHandle, registerPlugin } from '@capacitor/core
 import {
   BluetoothDevice,
   TvInputDevice,
+  WeatherTag,
   WifiNetworkInfo,
   WifiSecurityType,
   WifiStatusSnapshot,
@@ -95,6 +96,16 @@ interface TvSystemSettingsPlugin {
   }>;
   stopQrPhotoUploadSession(): Promise<void>;
   consumeQrUploadedFile(options: { filePath: string }): Promise<void>;
+  startQrImageSearchSession(options?: {
+    defaultAlbum?: string;
+    defaultQuery?: string;
+  }): Promise<{
+    url: string;
+    token: string;
+    ip: string;
+    port: number;
+  }>;
+  stopQrImageSearchSession(): Promise<void>;
   addListener(
     eventName: 'qrPasteReceived',
     listenerFunc: (event: QrPasteReceivedPayload) => void
@@ -102,6 +113,10 @@ interface TvSystemSettingsPlugin {
   addListener(
     eventName: 'qrPhotoUploaded',
     listenerFunc: (event: QrUploadedPhotoPayload) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'qrImageSearchReceived',
+    listenerFunc: (event: QrImageSearchReceivedPayload) => void
   ): Promise<PluginListenerHandle>;
 }
 
@@ -120,6 +135,23 @@ export interface QrPasteReceivedPayload {
   title?: string;
   author?: string;
   album?: string;
+}
+
+export interface QrImageSearchPickedItem {
+  url: string;
+  sourceUrl?: string;
+  title?: string;
+  creator?: string;
+  licenseLabel?: string;
+}
+
+export interface QrImageSearchReceivedPayload {
+  token: string;
+  mode: 'query' | 'batch';
+  query?: string;
+  album?: string;
+  weatherTags?: WeatherTag[];
+  items?: QrImageSearchPickedItem[];
 }
 
 export interface SystemSettingsLaunchResult {
@@ -555,5 +587,44 @@ export async function addAndroidQrPhotoUploadListener(
     return () => {};
   }
 }
+
+export async function startAndroidQrImageSearchSession(
+  defaultAlbum?: string,
+  defaultQuery?: string
+): Promise<QrPasteSessionInfo> {
+  if (!Capacitor.isNativePlatform()) {
+    throw new Error('Phone QR Image Search local Wi-Fi server runs in the Android TV app.');
+  }
+  return await TvSystemSettings.startQrImageSearchSession({
+    ...(defaultAlbum ? { defaultAlbum } : {}),
+    ...(defaultQuery ? { defaultQuery } : {}),
+  });
+}
+
+export async function stopAndroidQrImageSearchSession(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await TvSystemSettings.stopQrImageSearchSession();
+  } catch {
+    // Ignore teardown errors
+  }
+}
+
+export async function addAndroidQrImageSearchListener(
+  onReceive: (payload: QrImageSearchReceivedPayload) => void
+): Promise<() => void> {
+  if (!Capacitor.isNativePlatform()) {
+    return () => {};
+  }
+  try {
+    const handle = await TvSystemSettings.addListener('qrImageSearchReceived', onReceive);
+    return () => {
+      void handle.remove();
+    };
+  } catch {
+    return () => {};
+  }
+}
+
 
 
