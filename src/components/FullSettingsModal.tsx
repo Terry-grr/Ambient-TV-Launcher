@@ -43,7 +43,11 @@ import {
   openNativeInstallPermissionSettings,
 } from '../services/nativeApps';
 import { getEffectiveWeatherTags } from '../services/wallpaperCatalogService';
-import { armTextInputBorderOnly, isTextInputElement } from '../utils/tvTextInput';
+import {
+  armTextInputBorderOnly,
+  isActivelyEditingTextElement,
+  isTextInputElement,
+} from '../utils/tvTextInput';
 import { testCustomCapFeed } from '../services/weatherService';
 import {
   isSafeGithubReleaseAssetUrl,
@@ -157,6 +161,7 @@ export const FullSettingsModal = forwardRef<
     const [focusedId, setFocusedId] = useState<string>(() => `fs-tab-${tab}`);
     const focusedIdRef = useRef<string>(focusedId);
     focusedIdRef.current = focusedId;
+    const lastScrolledFocusRef = useRef<{ tab: FullSettingsTab; id: string } | null>(null);
     const bodyRef = useRef<HTMLDivElement | null>(null);
     const controlRefs = useRef<Record<string, HTMLElement | null>>({});
     const setControlRef = useCallback(
@@ -395,7 +400,7 @@ export const FullSettingsModal = forwardRef<
       rows.push([
         'fs-weather-cap-input',
         'fs-weather-cap-qr',
-        ...(!capTesting ? ['fs-weather-cap-save'] : []),
+        'fs-weather-cap-save',
         ...(settings.customCapFeedUrl || capFeedInput.trim()
           ? ['fs-weather-cap-clear']
           : []),
@@ -406,7 +411,7 @@ export const FullSettingsModal = forwardRef<
     } else if (tab === 'apps') {
       const appsRow = ['fs-apps-drawer'];
       if (isNativeAndroid) {
-        if (onRefreshNativeApps && !nativeAppsLoading) {
+        if (onRefreshNativeApps) {
           appsRow.push('fs-apps-action');
         }
       } else {
@@ -414,9 +419,7 @@ export const FullSettingsModal = forwardRef<
       }
       rows.push(appsRow);
     } else if (tab === 'github') {
-      if (!checkingUpdate) {
-        rows.push(['fs-github-check']);
-      }
+      rows.push(['fs-github-check']);
       rows.push(['fs-github-repo-input', 'fs-github-repo-save']);
       if (latestRelease) {
         const releaseRow: string[] = [];
@@ -445,13 +448,10 @@ export const FullSettingsModal = forwardRef<
     return rows.filter((row) => row.length > 0);
   }, [
     tab,
-    capTesting,
     settings.customCapFeedUrl,
     capFeedInput,
     isNativeAndroid,
     onRefreshNativeApps,
-    nativeAppsLoading,
-    checkingUpdate,
     latestRelease,
     installStage,
     installPermGranted,
@@ -480,6 +480,11 @@ export const FullSettingsModal = forwardRef<
       if (document.activeElement !== el) {
         el.focus({ preventScroll: true });
       }
+      const prevScrolled = lastScrolledFocusRef.current;
+      if (prevScrolled && prevScrolled.tab === tab && prevScrolled.id === targetId) {
+        return;
+      }
+      lastScrolledFocusRef.current = { tab, id: targetId };
       if (targetId === 'fs-close' || targetId.startsWith('fs-tab-')) {
         bodyRef.current?.scrollTo({
           top: 0,
@@ -1007,6 +1012,15 @@ export const FullSettingsModal = forwardRef<
                     value={capFeedInput}
                     data-tv-focus={focusedId === 'fs-weather-cap-input' ? 'true' : undefined}
                     onFocus={() => setFocus('fs-weather-cap-input')}
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === 'Enter' &&
+                        isActivelyEditingTextElement(e.currentTarget)
+                      ) {
+                        e.preventDefault();
+                        armTextInputBorderOnly(e.currentTarget);
+                      }
+                    }}
                     onChange={(e) => {
                       setCapFeedInput(e.target.value);
                       setCapFeedback(null);
@@ -1339,6 +1353,15 @@ export const FullSettingsModal = forwardRef<
                     value={repoInput}
                     data-tv-focus={focusedId === 'fs-github-repo-input' ? 'true' : undefined}
                     onFocus={() => setFocus('fs-github-repo-input')}
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === 'Enter' &&
+                        isActivelyEditingTextElement(e.currentTarget)
+                      ) {
+                        e.preventDefault();
+                        armTextInputBorderOnly(e.currentTarget);
+                      }
+                    }}
                     onChange={(e) => setRepoInput(e.target.value)}
                     placeholder="username/ambient-tv-releases"
                     className="min-h-[38px] flex-1 scroll-my-4 rounded-xl border border-white/15 bg-black/40 px-3 text-xs text-white placeholder:text-white/40 focus:border-white/40 focus:outline-none sm:text-sm"

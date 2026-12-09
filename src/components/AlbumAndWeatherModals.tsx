@@ -45,6 +45,8 @@ import {
   toggleItemWeatherTag,
 } from '../services/wallpaperCatalogService';
 import {
+  SEARCH_ARCHIVE_SOURCES,
+  SearchArchiveName,
   SearchImageResult,
   searchWidescreenPublicImages,
 } from '../services/imageSearchService';
@@ -122,7 +124,7 @@ interface AlbumPickerModalProps {
   onClose: () => void;
 }
 
-type AlbumSectionTab = 'images' | 'slideshow' | 'sources';
+type AlbumSectionTab = 'images' | 'slideshow' | 'sources' | 'search';
 
 export const AlbumPickerModal = forwardRef<
   AlbumPickerHandle,
@@ -185,6 +187,9 @@ export const AlbumPickerModal = forwardRef<
     const [focusedId, setFocusedId] = useState<string>('ap-tab-images');
     const focusedIdRef = useRef<string>('ap-tab-images');
     focusedIdRef.current = focusedId;
+    const lastScrolledFocusRef = useRef<{ tab: AlbumSectionTab; id: string } | null>(null);
+    const preserveScrollTopRef = useRef<number | null>(null);
+    const selectedSearchCountRef = useRef(0);
     const setFocus = useCallback((nextId: string) => {
       focusedIdRef.current = nextId;
       setFocusedId(nextId);
@@ -227,10 +232,23 @@ export const AlbumPickerModal = forwardRef<
     const [photoQrNotice, setPhotoQrNotice] = useState<string | null>(null);
     const [uploading, setUploading] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
+    const [activeSearchQuery, setActiveSearchQuery] = useState('');
+    const [selectedSearchSources, setSelectedSearchSources] = useState<SearchArchiveName[]>(
+      () => SEARCH_ARCHIVE_SOURCES.map((s) => s.id)
+    );
+    const [activeSearchSources, setActiveSearchSources] = useState<SearchArchiveName[]>(
+      () => SEARCH_ARCHIVE_SOURCES.map((s) => s.id)
+    );
+    const [searchAlbumInput, setSearchAlbumInput] = useState('');
     const [searchingImages, setSearchingImages] = useState(false);
+    const [searchingMore, setSearchingMore] = useState(false);
+    const [searchPage, setSearchPage] = useState(1);
+    const [hasMoreSearchResults, setHasMoreSearchResults] = useState(false);
     const [searchError, setSearchError] = useState<string | null>(null);
     const [searchInfoNotice, setSearchInfoNotice] = useState<string | null>(null);
     const [searchResults, setSearchResults] = useState<SearchImageResult[]>([]);
+    const searchResultsRef = useRef<SearchImageResult[]>([]);
+    searchResultsRef.current = searchResults;
     const [selectedSearchIds, setSelectedSearchIds] = useState<Record<string, boolean>>({});
     const [fallbackPreviewIds, setFallbackPreviewIds] = useState<Record<string, boolean>>({});
     const [brokenSearchIds, setBrokenSearchIds] = useState<Record<string, boolean>>({});
@@ -322,14 +340,25 @@ export const AlbumPickerModal = forwardRef<
   const closeTagEditorRef = useRef(closeTagEditor);
   closeTagEditorRef.current = closeTagEditor;
 
-  const runImageSearch = useCallback(async (overrideQuery?: string) => {
+  const runImageSearch = useCallback(async (overrideQuery?: string, overrideSources?: SearchArchiveName[]) => {
     const q = (overrideQuery ?? searchQuery).trim();
     if (!q) {
       setSearchError('Enter a keyword or phrase (for example, aurora, autumn forest, nebula).');
       return;
     }
+    const sourcesToUse = overrideSources ?? selectedSearchSources;
+    if (sourcesToUse.length === 0) {
+      setSearchError('Select at least one image source above before searching.');
+      return;
+    }
     const reqId = ++searchTokenRef.current;
+    preserveScrollTopRef.current = bodyRef.current?.scrollTop ?? null;
+    setActiveSearchQuery(q);
+    setActiveSearchSources(sourcesToUse);
     setSearchingImages(true);
+    setSearchingMore(false);
+    setSearchPage(1);
+    setHasMoreSearchResults(false);
     setSearchError(null);
     setSearchInfoNotice(null);
     setSelectedSearchIds({});
@@ -337,33 +366,101 @@ export const AlbumPickerModal = forwardRef<
     setBrokenSearchIds({});
 
     try {
-      const res = await searchWidescreenPublicImages(q);
+      const res = await searchWidescreenPublicImages(q, 1, sourcesToUse);
       if (reqId !== searchTokenRef.current) return;
+      preserveScrollTopRef.current = bodyRef.current?.scrollTop ?? null;
       setSearchResults(res.results);
+      setSearchPage(1);
+      setHasMoreSearchResults(res.results.length > 0);
       if (res.results.length === 0) {
         setSearchError(
-          res.failedSources.length === 6
-            ? 'Could not reach public image archives right now. Check your Wi-Fi connection and try again.'
-            : 'No landscape HD images (at least 1280×720 visible at 16:9) matched that search. Try broader keywords.'
+          res.failedSources.length === sourcesToUse.length
+            ? 'Could not reach the selected public image archives right now. Check your Wi-Fi connection and try again.'
+            : 'No landscape HD images (at least 1280×720 visible at 16:9) matched that search. Try broader keywords or enable more sources.'
         );
       } else {
         const archiveCount = res.activeSources.length;
         setSearchInfoNotice(
           `Found ${res.results.length} widescreen HD ${
             res.results.length === 1 ? 'image' : 'images'
-          } across ${archiveCount} open ${archiveCount === 1 ? 'archive' : 'archives'}. Tick images to import.`
+          } across ${archiveCount} selected ${archiveCount === 1 ? 'archive' : 'archives'}. Tick images to import or load more below.`
         );
       }
     } catch {
       if (reqId !== searchTokenRef.current) return;
       setSearchResults([]);
+      setHasMoreSearchResults(false);
       setSearchError('Search failed. Check your connection and try again.');
     } finally {
       if (reqId === searchTokenRef.current) {
+        preserveScrollTopRef.current =
+          bodyRef.current?.scrollTop ?? preserveScrollTopRef.current;
         setSearchingImages(false);
       }
     }
-  }, [searchQuery]);
+  }, [searchQuery, selectedSearchSources]);
+
+  const loadMoreSearchResults = useCallback(async () => {
+    const q = activeSearchQuery.trim();
+    if (!q || searchingImages || searchingMore || !hasMoreSearchResults || activeSearchSources.length === 0) return;
+
+    const reqId = ++searchTokenRef.current;
+    const nextPage = searchPage + 1;
+    preserveScrollTopRef.current = bodyRef.current?.scrollTop ?? null;
+    setSearchingMore(true);
+    setSearchError(null);
+
+    try {
+      const res = await searchWidescreenPublicImages(q, nextPage, activeSearchSources);
+      if (reqId !== searchTokenRef.current) return;
+
+      const current = searchResultsRef.current;
+      const existingUrls = new Set(current.map((item) => item.imageUrl));
+      const existingIds = new Set(current.map((item) => item.id));
+      const fresh = res.results.filter(
+        (item) => !existingUrls.has(item.imageUrl) && !existingIds.has(item.id)
+      );
+
+      preserveScrollTopRef.current =
+        bodyRef.current?.scrollTop ?? preserveScrollTopRef.current;
+      if (fresh.length === 0) {
+        setHasMoreSearchResults(false);
+        if (focusedIdRef.current === 'ap-search-load-more') {
+          const fallbackBottomId =
+            selectedSearchCountRef.current > 0
+              ? 'ap-search-import-bottom'
+              : current.length > 0
+              ? `ap-search-card-${current[current.length - 1].id}`
+              : 'ap-search-select-all';
+          setFocus(fallbackBottomId);
+        }
+        setSearchInfoNotice(
+          `Showing all ${current.length} landscape HD ${
+            current.length === 1 ? 'result' : 'results'
+          } found for "${q}".`
+        );
+      } else {
+        const nextTotal = current.length + fresh.length;
+        setSearchResults((prev) => [...prev, ...fresh]);
+        setSearchPage(nextPage);
+        setHasMoreSearchResults(true);
+        setSearchInfoNotice(
+          `Added ${fresh.length} more · ${nextTotal} landscape HD images loaded. Existing ticks kept.`
+        );
+      }
+    } catch {
+      if (reqId !== searchTokenRef.current) return;
+      preserveScrollTopRef.current =
+        bodyRef.current?.scrollTop ?? preserveScrollTopRef.current;
+      setSearchError('Could not load more results right now. Check your connection and try again.');
+    } finally {
+      if (reqId === searchTokenRef.current) {
+        preserveScrollTopRef.current =
+          bodyRef.current?.scrollTop ?? preserveScrollTopRef.current;
+        setSearchingMore(false);
+      }
+    }
+  }, [activeSearchQuery, activeSearchSources, searchingImages, searchingMore, hasMoreSearchResults, searchPage, setFocus]);
 
   const toggleSearchResult = useCallback((id: string) => {
     setSelectedSearchIds((prev) => ({
@@ -376,6 +473,7 @@ export const AlbumPickerModal = forwardRef<
     () => searchResults.filter((item) => selectedSearchIds[item.id]),
     [searchResults, selectedSearchIds]
   );
+  selectedSearchCountRef.current = selectedSearchItems.length;
 
   useEffect(() => {
     const onSubBack = (e: Event) => {
@@ -658,6 +756,7 @@ export const AlbumPickerModal = forwardRef<
     { id: 'images', label: `Images (${visibleWallpapers.length})`, icon: ImageIcon },
     { id: 'slideshow', label: 'Slideshow & Pools', icon: SlidersHorizontal },
     { id: 'sources', label: 'Local & URLs', icon: LinkIcon },
+    { id: 'search', label: 'Search Images', icon: Search },
   ];
 
   const filterMenuRows = useMemo<string[][]>(() => {
@@ -675,14 +774,11 @@ export const AlbumPickerModal = forwardRef<
     const cols = typeof window !== 'undefined' && window.innerWidth >= 640 ? 3 : 2;
     const rows: string[][] = [
       ['ap-close'],
-      ['ap-tab-images', 'ap-tab-slideshow', 'ap-tab-sources'],
+      ['ap-tab-images', 'ap-tab-slideshow', 'ap-tab-sources', 'ap-tab-search'],
     ];
 
     if (sectionTab === 'images') {
-      const filterRow = ['ap-filter-category', 'ap-filter-weather'];
-      if (!refreshingCatalog) {
-        filterRow.push('ap-pull-more');
-      }
+      const filterRow = ['ap-filter-category', 'ap-filter-weather', 'ap-pull-more'];
       rows.push(filterRow);
       for (let i = 0; i < visibleWallpapers.length; i += cols) {
         rows.push(
@@ -712,21 +808,23 @@ export const AlbumPickerModal = forwardRef<
         rows.push(namedAlbums.slice(i, i + cols).map((a) => `ap-custom-album-${a.key}`));
       }
     } else if (sectionTab === 'sources') {
-      const localBtns: string[] = [];
-      if (!uploading) {
-        localBtns.push(
-          'ap-local-select-photos',
-          'ap-local-select-folder',
-          'ap-local-phone-qr'
-        );
-      }
+      const localBtns: string[] = [
+        'ap-local-select-photos',
+        'ap-local-select-folder',
+        'ap-local-phone-qr',
+      ];
       if (localWallpapers.length > 0) {
         localBtns.push('ap-local-clear');
       }
-      if (localBtns.length > 0) {
-        rows.push(localBtns);
-      }
+      rows.push(localBtns);
       rows.push(['ap-local-album-input']);
+      if (namedAlbums.length > 0) {
+        for (let i = 0; i < namedAlbums.length; i += cols) {
+          rows.push(
+            namedAlbums.slice(i, i + cols).map((a) => `ap-local-album-pick-${a.key}`)
+          );
+        }
+      }
       rows.push(['ap-url-input', 'ap-url-qr', 'ap-url-add']);
       if (typeof window !== 'undefined' && window.innerWidth >= 640) {
         rows.push([
@@ -739,13 +837,32 @@ export const AlbumPickerModal = forwardRef<
         rows.push(['ap-url-author-input']);
         rows.push(['ap-url-album-input']);
       }
-      const searchBarRow = ['ap-search-input', 'ap-search-qr'];
-      if (!searchingImages) {
-        searchBarRow.push('ap-search-btn');
+      if (namedAlbums.length > 0) {
+        for (let i = 0; i < namedAlbums.length; i += cols) {
+          rows.push(
+            namedAlbums.slice(i, i + cols).map((a) => `ap-url-album-pick-${a.key}`)
+          );
+        }
       }
-      rows.push(searchBarRow);
+    } else if (sectionTab === 'search') {
+      rows.push(['ap-search-input', 'ap-search-qr', 'ap-search-btn']);
+      const sourceIds = [
+        'ap-search-src-all',
+        ...SEARCH_ARCHIVE_SOURCES.map((_, idx) => `ap-search-src-${idx}`),
+      ];
+      for (let i = 0; i < sourceIds.length; i += cols) {
+        rows.push(sourceIds.slice(i, i + cols));
+      }
+      rows.push(['ap-search-album-input']);
+      if (namedAlbums.length > 0) {
+        for (let i = 0; i < namedAlbums.length; i += cols) {
+          rows.push(
+            namedAlbums.slice(i, i + cols).map((a) => `ap-search-album-pick-${a.key}`)
+          );
+        }
+      }
+      rows.push(WEATHER_TAG_OPTIONS.map((opt) => `ap-search-wtag-${opt.id}`));
       if (searchResults.length > 0) {
-        rows.push(WEATHER_TAG_OPTIONS.map((opt) => `ap-search-wtag-${opt.id}`));
         const batchRow = ['ap-search-select-all'];
         if (selectedSearchItems.length > 0) {
           batchRow.push('ap-search-import');
@@ -756,18 +873,27 @@ export const AlbumPickerModal = forwardRef<
             searchResults.slice(i, i + cols).map((item) => `ap-search-card-${item.id}`)
           );
         }
+        const footerRow: string[] = [];
+        if (hasMoreSearchResults || searchingMore) {
+          footerRow.push('ap-search-load-more');
+        }
+        if (selectedSearchItems.length > 0) {
+          footerRow.push('ap-search-import-bottom');
+        }
+        if (footerRow.length > 0) {
+          rows.push(footerRow);
+        }
       }
     }
     return rows.filter((row) => row.length > 0);
   }, [
     sectionTab,
-    refreshingCatalog,
     visibleWallpapers,
     removedCuratedCount,
     namedAlbums,
-    uploading,
     localWallpapers.length,
-    searchingImages,
+    searchingMore,
+    hasMoreSearchResults,
     searchResults,
     selectedSearchItems.length,
   ]);
@@ -791,6 +917,20 @@ export const AlbumPickerModal = forwardRef<
       if (document.activeElement !== el) {
         el.focus({ preventScroll: true });
       }
+      if (preserveScrollTopRef.current !== null) {
+        const savedTop = preserveScrollTopRef.current;
+        preserveScrollTopRef.current = null;
+        if (bodyRef.current) {
+          bodyRef.current.scrollTop = savedTop;
+        }
+        lastScrolledFocusRef.current = { tab: sectionTab, id: targetId };
+        return;
+      }
+      const prevScrolled = lastScrolledFocusRef.current;
+      if (prevScrolled && prevScrolled.tab === sectionTab && prevScrolled.id === targetId) {
+        return;
+      }
+      lastScrolledFocusRef.current = { tab: sectionTab, id: targetId };
       if (targetId === 'ap-close' || targetId.startsWith('ap-tab-')) {
         bodyRef.current?.scrollTo({
           top: 0,
@@ -1698,6 +1838,15 @@ export const AlbumPickerModal = forwardRef<
                     value={localAlbumInput}
                     data-tv-focus={focusedId === 'ap-local-album-input' ? 'true' : undefined}
                     onFocus={() => setFocus('ap-local-album-input')}
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === 'Enter' &&
+                        isActivelyEditingTextElement(e.currentTarget)
+                      ) {
+                        e.preventDefault();
+                        armTextInputBorderOnly(e.currentTarget);
+                      }
+                    }}
                     onChange={(e) => setLocalAlbumInput(e.target.value)}
                     maxLength={48}
                     placeholder="Album (optional, e.g. Autumn, Holiday)"
@@ -1708,6 +1857,49 @@ export const AlbumPickerModal = forwardRef<
                     Optional album tag groups photos under Slideshow &amp; Pools (also pre-fills Phone QR).
                   </p>
                 </div>
+
+                {namedAlbums.length > 0 && (
+                  <div className="mt-2.5 space-y-1.5">
+                    <div className="text-[11px] font-medium text-white/65">
+                      Quick-Pick Existing Album
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {namedAlbums.map((album) => {
+                        const active = getAlbumPoolKey(localAlbumInput) === album.key;
+                        const pickId = `ap-local-album-pick-${album.key}`;
+                        return (
+                          <button
+                            key={album.key}
+                            ref={setControlRef(pickId)}
+                            type="button"
+                            data-tv-focus={focusedId === pickId ? 'true' : undefined}
+                            onFocus={() => setFocus(pickId)}
+                            onClick={() => {
+                              setFocus(pickId);
+                              setLocalAlbumInput((prev) =>
+                                getAlbumPoolKey(prev) === album.key ? '' : album.label
+                              );
+                            }}
+                            className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-medium transition-colors ${
+                              active
+                                ? 'bg-white font-semibold text-[#07080A]'
+                                : 'border border-white/15 bg-white/5 text-white/80 hover:bg-white/12'
+                            }`}
+                          >
+                            <span className="max-w-[160px] truncate">{album.label}</span>
+                            <span
+                              className={`tabular-nums text-[11px] ${
+                                active ? 'text-[#07080A]/70' : 'text-white/50'
+                              }`}
+                            >
+                              {album.count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {photoQrNotice && (
                   <p className="mt-2.5 text-xs text-emerald-300">{photoQrNotice}</p>
@@ -1774,7 +1966,7 @@ export const AlbumPickerModal = forwardRef<
                     setSectionTab('images');
                   };
 
-                  const handleUrlFieldKeyDown = (
+                  const handleUrlInputKeyDown = (
                     e: React.KeyboardEvent<HTMLInputElement>
                   ) => {
                     if (
@@ -1782,7 +1974,20 @@ export const AlbumPickerModal = forwardRef<
                       isActivelyEditingTextElement(e.currentTarget)
                     ) {
                       e.preventDefault();
+                      armTextInputBorderOnly(e.currentTarget);
                       submitCustomUrl();
+                    }
+                  };
+
+                  const handleUrlMetaKeyDown = (
+                    e: React.KeyboardEvent<HTMLInputElement>
+                  ) => {
+                    if (
+                      e.key === 'Enter' &&
+                      isActivelyEditingTextElement(e.currentTarget)
+                    ) {
+                      e.preventDefault();
+                      armTextInputBorderOnly(e.currentTarget);
                     }
                   };
 
@@ -1796,7 +2001,7 @@ export const AlbumPickerModal = forwardRef<
                           value={urlInput}
                           data-tv-focus={focusedId === 'ap-url-input' ? 'true' : undefined}
                           onFocus={() => setFocus('ap-url-input')}
-                          onKeyDown={handleUrlFieldKeyDown}
+                          onKeyDown={handleUrlInputKeyDown}
                           onChange={(e) => {
                             setUrlInput(e.target.value);
                             if (urlError) setUrlError(null);
@@ -1854,7 +2059,7 @@ export const AlbumPickerModal = forwardRef<
                           value={titleInput}
                           data-tv-focus={focusedId === 'ap-url-title-input' ? 'true' : undefined}
                           onFocus={() => setFocus('ap-url-title-input')}
-                          onKeyDown={handleUrlFieldKeyDown}
+                          onKeyDown={handleUrlMetaKeyDown}
                           onChange={(e) => setTitleInput(e.target.value)}
                           maxLength={80}
                           placeholder="Title (optional)"
@@ -1867,7 +2072,7 @@ export const AlbumPickerModal = forwardRef<
                           value={creatorInput}
                           data-tv-focus={focusedId === 'ap-url-author-input' ? 'true' : undefined}
                           onFocus={() => setFocus('ap-url-author-input')}
-                          onKeyDown={handleUrlFieldKeyDown}
+                          onKeyDown={handleUrlMetaKeyDown}
                           onChange={(e) => setCreatorInput(e.target.value)}
                           maxLength={64}
                           placeholder="Author (optional)"
@@ -1880,7 +2085,7 @@ export const AlbumPickerModal = forwardRef<
                           value={urlAlbumInput}
                           data-tv-focus={focusedId === 'ap-url-album-input' ? 'true' : undefined}
                           onFocus={() => setFocus('ap-url-album-input')}
-                          onKeyDown={handleUrlFieldKeyDown}
+                          onKeyDown={handleUrlMetaKeyDown}
                           onChange={(e) => setUrlAlbumInput(e.target.value)}
                           maxLength={48}
                           placeholder="Album (optional, e.g. Autumn)"
@@ -1889,301 +2094,575 @@ export const AlbumPickerModal = forwardRef<
                         />
                       </div>
 
-                      {/* Search Open Public Archives (Widescreen 16:9 HD) */}
-                      <div className="mt-4 space-y-3 border-t border-white/10 pt-4">
-                        <div>
-                          <h4 className="font-display text-sm font-medium text-white">
-                            Search Public Image Archives (16:9 HD)
-                          </h4>
-                          <p className="mt-0.5 text-xs text-white/60">
-                            Search Wikimedia Commons, Openverse, Poly Haven (CC0), NASA &amp; open museums directly without a TV browser, or scan Phone QR to type or pick from your phone. Filtered to landscape HD (1280×720+ at 16:9) &amp; free public-use licenses (CC0, Public Domain, CC BY / BY-SA with creator credit) · Powered by Poly Haven.
-                          </p>
-                        </div>
-
-                        <div className="flex flex-col gap-2.5 sm:flex-row">
-                          <input
-                            ref={setControlRef('ap-search-input')}
-                            type="text"
-                            value={searchQuery}
-                            data-tv-focus={focusedId === 'ap-search-input' ? 'true' : undefined}
-                            onFocus={() => setFocus('ap-search-input')}
-                            onKeyDown={(e) => {
-                              if (
-                                e.key === 'Enter' &&
-                                isActivelyEditingTextElement(e.currentTarget)
-                              ) {
-                                e.preventDefault();
-                                void runImageSearch();
-                              }
-                            }}
-                            onChange={(e) => {
-                              setSearchQuery(e.target.value);
-                              if (searchError) setSearchError(null);
-                            }}
-                            maxLength={100}
-                            placeholder="Search keywords (e.g. aurora borealis, autumn forest)"
-                            aria-label="Search public image archives"
-                            className="min-h-[44px] flex-1 rounded-xl border border-white/15 bg-black/40 px-3.5 text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
-                          />
-                          <button
-                            ref={(el) => {
-                              searchQrBtnRef.current = el;
-                              controlRefs.current['ap-search-qr'] = el;
-                            }}
-                            type="button"
-                            data-tv-focus={focusedId === 'ap-search-qr' ? 'true' : undefined}
-                            onFocus={() => setFocus('ap-search-qr')}
-                            onClick={() => {
-                              setFocus('ap-search-qr');
-                              setShowSearchQrModal(true);
-                            }}
-                            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3.5 text-xs font-medium text-white hover:bg-white/15"
-                          >
-                            <QrCode size={14} />
-                            <span>Phone QR Search</span>
-                          </button>
-                          <button
-                            ref={setControlRef('ap-search-btn')}
-                            type="button"
-                            disabled={searchingImages}
-                            data-tv-focus={focusedId === 'ap-search-btn' ? 'true' : undefined}
-                            onFocus={() => setFocus('ap-search-btn')}
-                            onClick={() => {
-                              setFocus('ap-search-btn');
-                              void runImageSearch();
-                            }}
-                            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90 disabled:opacity-50"
-                          >
-                            {searchingImages ? (
-                              <RefreshCw size={14} className="animate-spin" />
-                            ) : (
-                              <Search size={14} />
-                            )}
-                            <span>{searchingImages ? 'Searching…' : 'Search Images'}</span>
-                          </button>
-                        </div>
-
-                        {searchError && <p className="text-xs text-amber-300">{searchError}</p>}
-                        {searchInfoNotice && !searchError && (
-                          <p className="text-xs text-emerald-300">{searchInfoNotice}</p>
-                        )}
-
-                        {searchResults.length > 0 && (
-                          <div className="space-y-3 pt-1">
-                            {/* Weather Tags & Batch Import Actions */}
-                            <div className="space-y-2.5 rounded-xl border border-white/10 bg-black/25 p-3">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-xs font-medium text-white/80">
-                                  Weather Tags for Selected Images
-                                  {urlAlbumInput.trim()
-                                    ? ` · Album: ${normalizeAlbumName(urlAlbumInput)}`
-                                    : ' · Uses Album field above'}
-                                </span>
-                                <span className="tabular-nums text-[11px] text-white/55">
-                                  {selectedSearchItems.length} of {searchResults.length} ticked
-                                </span>
-                              </div>
-
-                              <div className="flex flex-wrap gap-1.5">
-                                {WEATHER_TAG_OPTIONS.map((opt) => {
-                                  const active = searchWeatherTags.includes(opt.id);
-                                  const btnId = `ap-search-wtag-${opt.id}`;
-                                  return (
-                                    <button
-                                      key={opt.id}
-                                      ref={setControlRef(btnId)}
-                                      type="button"
-                                      data-tv-focus={focusedId === btnId ? 'true' : undefined}
-                                      onFocus={() => setFocus(btnId)}
-                                      onClick={() => {
-                                        setFocus(btnId);
-                                        setSearchWeatherTags((prev) =>
-                                          toggleItemWeatherTag(prev, opt.id)
-                                        );
-                                      }}
-                                      className={`min-h-[44px] whitespace-nowrap rounded-xl px-3 text-xs font-medium transition-colors ${
-                                        active
-                                          ? 'bg-white font-semibold text-[#07080A]'
-                                          : 'border border-white/15 bg-white/5 text-white/75 hover:bg-white/12'
-                                      }`}
-                                    >
-                                      {opt.label}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-
-                              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                      {namedAlbums.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="text-[11px] font-medium text-white/65">
+                            Quick-Pick Existing Album
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {namedAlbums.map((album) => {
+                              const active = getAlbumPoolKey(urlAlbumInput) === album.key;
+                              const pickId = `ap-url-album-pick-${album.key}`;
+                              return (
                                 <button
-                                  ref={setControlRef('ap-search-select-all')}
+                                  key={album.key}
+                                  ref={setControlRef(pickId)}
                                   type="button"
-                                  data-tv-focus={
-                                    focusedId === 'ap-search-select-all' ? 'true' : undefined
-                                  }
-                                  onFocus={() => setFocus('ap-search-select-all')}
+                                  data-tv-focus={focusedId === pickId ? 'true' : undefined}
+                                  onFocus={() => setFocus(pickId)}
                                   onClick={() => {
-                                    setFocus('ap-search-select-all');
-                                    const allTicked =
-                                      searchResults.length > 0 &&
-                                      searchResults.every((r) => selectedSearchIds[r.id]);
-                                    if (allTicked) {
-                                      setSelectedSearchIds({});
-                                    } else {
-                                      const next: Record<string, boolean> = {};
-                                      for (const r of searchResults) next[r.id] = true;
-                                      setSelectedSearchIds(next);
-                                    }
+                                    setFocus(pickId);
+                                    setUrlAlbumInput((prev) =>
+                                      getAlbumPoolKey(prev) === album.key ? '' : album.label
+                                    );
                                   }}
-                                  className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3.5 text-xs font-medium text-white hover:bg-white/15"
+                                  className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-medium transition-colors ${
+                                    active
+                                      ? 'bg-white font-semibold text-[#07080A]'
+                                      : 'border border-white/15 bg-white/5 text-white/80 hover:bg-white/12'
+                                  }`}
                                 >
-                                  <span>
-                                    {searchResults.length > 0 &&
-                                    searchResults.every((r) => selectedSearchIds[r.id])
-                                      ? 'Clear Ticks'
-                                      : 'Select All'}
-                                  </span>
-                                </button>
-
-                                {selectedSearchItems.length > 0 && (
-                                  <button
-                                    ref={setControlRef('ap-search-import')}
-                                    type="button"
-                                    data-tv-focus={
-                                      focusedId === 'ap-search-import' ? 'true' : undefined
-                                    }
-                                    onFocus={() => setFocus('ap-search-import')}
-                                    onClick={() => {
-                                      const cleanAlbum = normalizeAlbumName(urlAlbumInput);
-                                      const albumKey = getAlbumPoolKey(cleanAlbum);
-                                      onAddCustomUrlBatch(
-                                        selectedSearchItems.map((item) => ({
-                                          url: item.imageUrl,
-                                          sourceUrl: item.sourceUrl,
-                                          title: item.title,
-                                          creator: item.creator,
-                                          licenseLabel: item.licenseLabel,
-                                        })),
-                                        cleanAlbum || undefined,
-                                        searchWeatherTags
-                                      );
-                                      setSelectedSearchIds({});
-                                      setSearchResults([]);
-                                      setSearchInfoNotice(null);
-                                      setUrlAlbumInput('');
-                                      setBrowseFilter(
-                                        albumKey ? `album:${albumKey}` : 'custom-urls'
-                                      );
-                                      setFocus('ap-tab-images');
-                                      setSectionTab('images');
-                                    }}
-                                    className="inline-flex min-h-[42px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
-                                  >
-                                    <Check size={14} />
-                                    <span className="tabular-nums">
-                                      Add Selected ({selectedSearchItems.length})
-                                    </span>
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-
-                            {/* Widescreen 16:9 Multi-Select Results Grid */}
-                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                              {searchResults.map((item) => {
-                                const ticked = Boolean(selectedSearchIds[item.id]);
-                                const useFallbackSrc =
-                                  Boolean(fallbackPreviewIds[item.id]) &&
-                                  item.imageUrl !== item.previewUrl;
-                                const activeSrc = useFallbackSrc
-                                  ? item.imageUrl
-                                  : item.previewUrl;
-                                const isBroken = Boolean(brokenSearchIds[item.id]);
-                                const cardFocusId = `ap-search-card-${item.id}`;
-                                return (
-                                  <button
-                                    key={item.id}
-                                    ref={setControlRef(cardFocusId)}
-                                    type="button"
-                                    data-tv-focus={focusedId === cardFocusId ? 'true' : undefined}
-                                    onFocus={() => setFocus(cardFocusId)}
-                                    onClick={() => {
-                                      setFocus(cardFocusId);
-                                      toggleSearchResult(item.id);
-                                    }}
-                                    aria-pressed={ticked}
-                                    aria-label={`${ticked ? 'Uncheck' : 'Check'} ${item.title}`}
-                                    className={`group relative overflow-hidden rounded-2xl border text-left transition-all ${
-                                      ticked
-                                        ? 'border-white bg-white/10 ring-1 ring-white/50'
-                                        : 'border-white/12 bg-black/35 hover:border-white/30'
+                                  <span className="max-w-[160px] truncate">{album.label}</span>
+                                  <span
+                                    className={`tabular-nums text-[11px] ${
+                                      active ? 'text-[#07080A]/70' : 'text-white/50'
                                     }`}
                                   >
-                                    <div className="relative aspect-video w-full overflow-hidden bg-gradient-to-br from-[#131926] to-[#080A0F]">
-                                      {!isBroken ? (
-                                        <img
-                                          src={activeSrc}
-                                          alt={item.title}
-                                          referrerPolicy="no-referrer"
-                                          loading="lazy"
-                                          decoding="async"
-                                          onError={() => {
-                                            if (
-                                              !useFallbackSrc &&
-                                              item.imageUrl &&
-                                              item.imageUrl !== item.previewUrl
-                                            ) {
-                                              setFallbackPreviewIds((prev) => ({
-                                                ...prev,
-                                                [item.id]: true,
-                                              }));
-                                            } else {
-                                              setBrokenSearchIds((prev) => ({
-                                                ...prev,
-                                                [item.id]: true,
-                                              }));
-                                            }
-                                          }}
-                                          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                                        />
-                                      ) : (
-                                        <div className="flex h-full w-full items-center justify-center text-white/40">
-                                          <ImageIcon size={24} />
-                                        </div>
-                                      )}
-                                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent" />
-                                      <span
-                                        aria-hidden="true"
-                                        className={`absolute top-2.5 right-2.5 flex h-6 w-6 items-center justify-center rounded-lg border transition-colors ${
-                                          ticked
-                                            ? 'border-white bg-white text-[#07080A]'
-                                            : 'border-white/60 bg-black/55 text-transparent'
-                                        }`}
-                                      >
-                                        <Check size={14} strokeWidth={2.75} />
-                                      </span>
-                                    </div>
-                                    <div className="px-3 py-2.5">
-                                      <div className="truncate text-xs font-medium text-white">
-                                        {item.title}
-                                      </div>
-                                      <div className="mt-0.5 truncate tabular-nums text-[11px] text-white/60">
-                                        {item.creator} · {item.width}×{item.height} ·{' '}
-                                        {item.licenseLabel} · {item.sourceName}
-                                      </div>
-                                    </div>
-                                  </button>
-                                );
-                              })}
-                            </div>
+                                    {album.count}
+                                  </span>
+                                </button>
+                              );
+                            })}
                           </div>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </>
                   );
                 })()}
               </div>
             </div>
           )}
+
+          {sectionTab === 'search' && (() => {
+            const importSelectedSearchResults = () => {
+              if (selectedSearchItems.length === 0) return;
+              const cleanAlbum = normalizeAlbumName(searchAlbumInput);
+              const albumKey = getAlbumPoolKey(cleanAlbum);
+              onAddCustomUrlBatch(
+                selectedSearchItems.map((item) => ({
+                  url: item.imageUrl,
+                  sourceUrl: item.sourceUrl,
+                  title: item.title,
+                  creator: item.creator,
+                  licenseLabel: item.licenseLabel,
+                })),
+                cleanAlbum || undefined,
+                searchWeatherTags
+              );
+              setSelectedSearchIds({});
+              setSearchResults([]);
+              setActiveSearchQuery('');
+              setSearchPage(1);
+              setHasMoreSearchResults(false);
+              setSearchInfoNotice(null);
+              setSearchAlbumInput('');
+              setBrowseFilter(albumKey ? `album:${albumKey}` : 'custom-urls');
+              setFocus('ap-tab-images');
+              setSectionTab('images');
+            };
+
+            const toggleSelectAllSearchResults = () => {
+              const allTicked =
+                searchResults.length > 0 &&
+                searchResults.every((r) => selectedSearchIds[r.id]);
+              if (allTicked) {
+                setSelectedSearchIds({});
+              } else {
+                const next: Record<string, boolean> = {};
+                for (const r of searchResults) next[r.id] = true;
+                setSelectedSearchIds(next);
+              }
+            };
+
+            const normalizedSearchAlbumKey = getAlbumPoolKey(searchAlbumInput);
+            const allSearchTicked =
+              searchResults.length > 0 &&
+              searchResults.every((r) => selectedSearchIds[r.id]);
+
+            return (
+              <div className="space-y-4">
+                {/* Query & Phone QR Search Bar */}
+                <div className="space-y-3 rounded-2xl border border-white/12 bg-white/[0.04] p-4">
+                  <div>
+                    <h3 className="font-display text-sm font-semibold text-white">
+                      Search Public Image Archives (16:9 HD)
+                    </h3>
+                    <p className="mt-0.5 text-xs text-white/60">
+                      Search Wikimedia Commons, Openverse, Poly Haven (CC0), NASA &amp; open museums directly without a TV browser, or scan Phone QR to type or pick from your phone. Filtered to landscape HD (1280×720+ at 16:9) &amp; free public-use licenses (CC0, Public Domain, CC BY / BY-SA with creator credit) · Powered by Poly Haven.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col gap-2.5 sm:flex-row">
+                    <input
+                      ref={setControlRef('ap-search-input')}
+                      type="text"
+                      value={searchQuery}
+                      data-tv-focus={focusedId === 'ap-search-input' ? 'true' : undefined}
+                      onFocus={() => setFocus('ap-search-input')}
+                      onKeyDown={(e) => {
+                        if (
+                          e.key === 'Enter' &&
+                          isActivelyEditingTextElement(e.currentTarget)
+                        ) {
+                          e.preventDefault();
+                          armTextInputBorderOnly(e.currentTarget);
+                          void runImageSearch();
+                        }
+                      }}
+                      onChange={(e) => {
+                        setSearchQuery(e.target.value);
+                        if (searchError) setSearchError(null);
+                      }}
+                      maxLength={100}
+                      placeholder="Search keywords (e.g. aurora borealis, autumn forest)"
+                      aria-label="Search public image archives"
+                      className="min-h-[44px] flex-1 rounded-xl border border-white/15 bg-black/40 px-3.5 text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                    />
+                    <button
+                      ref={(el) => {
+                        searchQrBtnRef.current = el;
+                        controlRefs.current['ap-search-qr'] = el;
+                      }}
+                      type="button"
+                      data-tv-focus={focusedId === 'ap-search-qr' ? 'true' : undefined}
+                      onFocus={() => setFocus('ap-search-qr')}
+                      onClick={() => {
+                        setFocus('ap-search-qr');
+                        setShowSearchQrModal(true);
+                      }}
+                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3.5 text-xs font-medium text-white hover:bg-white/15"
+                    >
+                      <QrCode size={14} />
+                      <span>Phone QR Search</span>
+                    </button>
+                    <button
+                      ref={setControlRef('ap-search-btn')}
+                      type="button"
+                      disabled={searchingImages}
+                      data-tv-focus={focusedId === 'ap-search-btn' ? 'true' : undefined}
+                      onFocus={() => setFocus('ap-search-btn')}
+                      onClick={() => {
+                        setFocus('ap-search-btn');
+                        void runImageSearch();
+                      }}
+                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90 disabled:opacity-50"
+                    >
+                      {searchingImages ? (
+                        <RefreshCw size={14} className="animate-spin" />
+                      ) : (
+                        <Search size={14} />
+                      )}
+                      <span>{searchingImages ? 'Searching…' : 'Search Images'}</span>
+                    </button>
+                  </div>
+
+                  {/* Search Sources Selector */}
+                  <div className="space-y-1.5 border-t border-white/10 pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-white/65">
+                        Search Sources
+                      </span>
+                      <span className="tabular-nums text-[11px] text-white/55">
+                        {selectedSearchSources.length} of {SEARCH_ARCHIVE_SOURCES.length} selected
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(() => {
+                        const allSourcesSelected =
+                          selectedSearchSources.length === SEARCH_ARCHIVE_SOURCES.length;
+                        return (
+                          <button
+                            ref={setControlRef('ap-search-src-all')}
+                            type="button"
+                            data-tv-focus={
+                              focusedId === 'ap-search-src-all' ? 'true' : undefined
+                            }
+                            onFocus={() => setFocus('ap-search-src-all')}
+                            onClick={() => {
+                              setFocus('ap-search-src-all');
+                              if (searchError) setSearchError(null);
+                              setSelectedSearchSources(
+                                allSourcesSelected
+                                  ? []
+                                  : SEARCH_ARCHIVE_SOURCES.map((s) => s.id)
+                              );
+                            }}
+                            className={`inline-flex min-h-[40px] shrink-0 items-center justify-center whitespace-nowrap rounded-xl px-3.5 text-xs font-semibold transition-colors ${
+                              allSourcesSelected
+                                ? 'bg-white text-[#07080A] hover:bg-white/90'
+                                : 'border border-white/20 bg-white/8 text-white hover:bg-white/15'
+                            }`}
+                          >
+                            {allSourcesSelected ? 'Clear All' : 'All Sources'}
+                          </button>
+                        );
+                      })()}
+
+                      {SEARCH_ARCHIVE_SOURCES.map((src, idx) => {
+                        const checked = selectedSearchSources.includes(src.id);
+                        const btnId = `ap-search-src-${idx}`;
+                        return (
+                          <button
+                            key={src.id}
+                            ref={setControlRef(btnId)}
+                            type="button"
+                            role="checkbox"
+                            aria-checked={checked}
+                            data-tv-focus={focusedId === btnId ? 'true' : undefined}
+                            onFocus={() => setFocus(btnId)}
+                            onClick={() => {
+                              setFocus(btnId);
+                              if (searchError) setSearchError(null);
+                              setSelectedSearchSources((prev) =>
+                                prev.includes(src.id)
+                                  ? prev.filter((item) => item !== src.id)
+                                  : [...prev, src.id]
+                              );
+                            }}
+                            className={`inline-flex min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border px-3 text-xs font-medium transition-colors ${
+                              checked
+                                ? 'border-white/35 bg-white/12 text-white hover:bg-white/18'
+                                : 'border-white/10 bg-black/25 text-white/55 hover:bg-white/8 hover:text-white/80'
+                            }`}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                checked
+                                  ? 'border-white bg-white text-[#07080A]'
+                                  : 'border-white/35 bg-transparent'
+                              }`}
+                            >
+                              {checked && <Check size={11} strokeWidth={3} />}
+                            </span>
+                            <span>{src.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Destination Album & Weather Tags */}
+                  <div className="space-y-3 border-t border-white/10 pt-3">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+                      <input
+                        ref={setControlRef('ap-search-album-input')}
+                        type="text"
+                        value={searchAlbumInput}
+                        data-tv-focus={focusedId === 'ap-search-album-input' ? 'true' : undefined}
+                        onFocus={() => setFocus('ap-search-album-input')}
+                        onKeyDown={(e) => {
+                          if (
+                            e.key === 'Enter' &&
+                            isActivelyEditingTextElement(e.currentTarget)
+                          ) {
+                            e.preventDefault();
+                            armTextInputBorderOnly(e.currentTarget);
+                          }
+                        }}
+                        onChange={(e) => setSearchAlbumInput(e.target.value)}
+                        maxLength={48}
+                        placeholder="Album name (optional, e.g. Autumn, Space)"
+                        aria-label="Destination album for added search images"
+                        className="min-h-[42px] flex-1 rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none sm:max-w-xs"
+                      />
+                      <span className="text-[11px] text-white/55">
+                        {normalizeAlbumName(searchAlbumInput)
+                          ? `Added images will group under Album: ${normalizeAlbumName(searchAlbumInput)}`
+                          : 'Optional: type a new album name or quick-pick an existing album'}
+                      </span>
+                    </div>
+
+                    {namedAlbums.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-medium text-white/65">
+                          Quick-Pick Existing Album
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {namedAlbums.map((album) => {
+                            const active = normalizedSearchAlbumKey === album.key;
+                            const pickId = `ap-search-album-pick-${album.key}`;
+                            return (
+                              <button
+                                key={album.key}
+                                ref={setControlRef(pickId)}
+                                type="button"
+                                data-tv-focus={focusedId === pickId ? 'true' : undefined}
+                                onFocus={() => setFocus(pickId)}
+                                onClick={() => {
+                                  setFocus(pickId);
+                                  setSearchAlbumInput((prev) =>
+                                    getAlbumPoolKey(prev) === album.key ? '' : album.label
+                                  );
+                                }}
+                                className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-medium transition-colors ${
+                                  active
+                                    ? 'bg-white font-semibold text-[#07080A]'
+                                    : 'border border-white/15 bg-white/5 text-white/80 hover:bg-white/12'
+                                }`}
+                              >
+                                <span className="max-w-[160px] truncate">{album.label}</span>
+                                <span
+                                  className={`tabular-nums text-[11px] ${
+                                    active ? 'text-[#07080A]/70' : 'text-white/50'
+                                  }`}
+                                >
+                                  {album.count}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-white/65">
+                          Weather Moods for Added Images
+                        </span>
+                        <span className="tabular-nums text-[11px] text-white/55">
+                          {selectedSearchItems.length} of {searchResults.length} ticked
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {WEATHER_TAG_OPTIONS.map((opt) => {
+                          const active = searchWeatherTags.includes(opt.id);
+                          const btnId = `ap-search-wtag-${opt.id}`;
+                          return (
+                            <button
+                              key={opt.id}
+                              ref={setControlRef(btnId)}
+                              type="button"
+                              data-tv-focus={focusedId === btnId ? 'true' : undefined}
+                              onFocus={() => setFocus(btnId)}
+                              onClick={() => {
+                                setFocus(btnId);
+                                setSearchWeatherTags((prev) =>
+                                  toggleItemWeatherTag(prev, opt.id)
+                                );
+                              }}
+                              className={`min-h-[44px] whitespace-nowrap rounded-xl px-3 text-xs font-medium transition-colors ${
+                                active
+                                  ? 'bg-white font-semibold text-[#07080A]'
+                                  : 'border border-white/15 bg-white/5 text-white/75 hover:bg-white/12'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {searchError && <p className="text-xs text-amber-300">{searchError}</p>}
+                  {searchInfoNotice && !searchError && (
+                    <p className="text-xs text-emerald-300">{searchInfoNotice}</p>
+                  )}
+                </div>
+
+                {/* Selection Bar + 16:9 Multi-Select Results Grid + Load More */}
+                {searchResults.length > 0 && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5">
+                      <span className="tabular-nums text-xs text-white/75">
+                        {searchResults.length} landscape HD{' '}
+                        {searchResults.length === 1 ? 'result' : 'results'} ·{' '}
+                        {selectedSearchItems.length} selected
+                        {normalizeAlbumName(searchAlbumInput)
+                          ? ` · Album: ${normalizeAlbumName(searchAlbumInput)}`
+                          : ''}
+                      </span>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          ref={setControlRef('ap-search-select-all')}
+                          type="button"
+                          data-tv-focus={
+                            focusedId === 'ap-search-select-all' ? 'true' : undefined
+                          }
+                          onFocus={() => setFocus('ap-search-select-all')}
+                          onClick={() => {
+                            setFocus('ap-search-select-all');
+                            toggleSelectAllSearchResults();
+                          }}
+                          className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3.5 text-xs font-medium text-white hover:bg-white/15"
+                        >
+                          <span>{allSearchTicked ? 'Clear Ticks' : 'Select All'}</span>
+                        </button>
+
+                        {selectedSearchItems.length > 0 && (
+                          <button
+                            ref={setControlRef('ap-search-import')}
+                            type="button"
+                            data-tv-focus={
+                              focusedId === 'ap-search-import' ? 'true' : undefined
+                            }
+                            onFocus={() => setFocus('ap-search-import')}
+                            onClick={importSelectedSearchResults}
+                            className="inline-flex min-h-[42px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+                          >
+                            <Check size={14} />
+                            <span className="tabular-nums">
+                              Add Selected ({selectedSearchItems.length})
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Widescreen 16:9 Multi-Select Results Grid */}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {searchResults.map((item) => {
+                        const ticked = Boolean(selectedSearchIds[item.id]);
+                        const useFallbackSrc =
+                          Boolean(fallbackPreviewIds[item.id]) &&
+                          item.imageUrl !== item.previewUrl;
+                        const activeSrc = useFallbackSrc
+                          ? item.imageUrl
+                          : item.previewUrl;
+                        const isBroken = Boolean(brokenSearchIds[item.id]);
+                        const cardFocusId = `ap-search-card-${item.id}`;
+                        return (
+                          <button
+                            key={item.id}
+                            ref={setControlRef(cardFocusId)}
+                            type="button"
+                            data-tv-focus={focusedId === cardFocusId ? 'true' : undefined}
+                            onFocus={() => setFocus(cardFocusId)}
+                            onClick={() => {
+                              setFocus(cardFocusId);
+                              toggleSearchResult(item.id);
+                            }}
+                            aria-pressed={ticked}
+                            aria-label={`${ticked ? 'Uncheck' : 'Check'} ${item.title}`}
+                            className={`group relative overflow-hidden rounded-2xl border text-left transition-all ${
+                              ticked
+                                ? 'border-white bg-white/10 ring-1 ring-white/50'
+                                : 'border-white/12 bg-black/35 hover:border-white/30'
+                            }`}
+                          >
+                            <div className="relative aspect-video w-full overflow-hidden bg-gradient-to-br from-[#131926] to-[#080A0F]">
+                              {!isBroken ? (
+                                <img
+                                  src={activeSrc}
+                                  alt={item.title}
+                                  referrerPolicy="no-referrer"
+                                  loading="lazy"
+                                  decoding="async"
+                                  onError={() => {
+                                    if (
+                                      !useFallbackSrc &&
+                                      item.imageUrl &&
+                                      item.imageUrl !== item.previewUrl
+                                    ) {
+                                      setFallbackPreviewIds((prev) => ({
+                                        ...prev,
+                                        [item.id]: true,
+                                      }));
+                                    } else {
+                                      setBrokenSearchIds((prev) => ({
+                                        ...prev,
+                                        [item.id]: true,
+                                      }));
+                                    }
+                                  }}
+                                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                                />
+                              ) : (
+                                <div className="flex h-full w-full items-center justify-center text-white/40">
+                                  <ImageIcon size={24} />
+                                </div>
+                              )}
+                              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent" />
+                              <span
+                                aria-hidden="true"
+                                className={`absolute top-2.5 right-2.5 flex h-6 w-6 items-center justify-center rounded-lg border transition-colors ${
+                                  ticked
+                                    ? 'border-white bg-white text-[#07080A]'
+                                    : 'border-white/60 bg-black/55 text-transparent'
+                                }`}
+                              >
+                                <Check size={14} strokeWidth={2.75} />
+                              </span>
+                            </div>
+                            <div className="px-3 py-2.5">
+                              <div className="truncate text-xs font-medium text-white">
+                                {item.title}
+                              </div>
+                              <div className="mt-0.5 truncate tabular-nums text-[11px] text-white/60">
+                                {item.creator} · {item.width}×{item.height} ·{' '}
+                                {item.licenseLabel} · {item.sourceName}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Bottom Pagination & Quick Add Bar */}
+                    {(hasMoreSearchResults || searchingMore || selectedSearchItems.length > 0) && (
+                      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                        {(hasMoreSearchResults || searchingMore) && (
+                          <button
+                            ref={setControlRef('ap-search-load-more')}
+                            type="button"
+                            disabled={searchingMore}
+                            data-tv-focus={
+                              focusedId === 'ap-search-load-more' ? 'true' : undefined
+                            }
+                            onFocus={() => setFocus('ap-search-load-more')}
+                            onClick={() => {
+                              setFocus('ap-search-load-more');
+                              void loadMoreSearchResults();
+                            }}
+                            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-white/20 bg-white/8 px-5 text-xs font-semibold text-white hover:bg-white/15 disabled:opacity-50"
+                          >
+                            <RefreshCw
+                              size={14}
+                              className={searchingMore ? 'animate-spin' : ''}
+                            />
+                            <span>
+                              {searchingMore ? 'Loading More…' : 'More Results'}
+                            </span>
+                          </button>
+                        )}
+
+                        {selectedSearchItems.length > 0 && (
+                          <button
+                            ref={setControlRef('ap-search-import-bottom')}
+                            type="button"
+                            data-tv-focus={
+                              focusedId === 'ap-search-import-bottom' ? 'true' : undefined
+                            }
+                            onFocus={() => setFocus('ap-search-import-bottom')}
+                            onClick={importSelectedSearchResults}
+                            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white px-5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+                          >
+                            <Check size={14} />
+                            <span className="tabular-nums">
+                              Add Selected ({selectedSearchItems.length})
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </div>
 
@@ -2417,6 +2896,15 @@ export const AlbumPickerModal = forwardRef<
                         id="edit-bg-title"
                         type="text"
                         value={editTitle}
+                        onKeyDown={(e) => {
+                          if (
+                            e.key === 'Enter' &&
+                            isActivelyEditingTextElement(e.currentTarget)
+                          ) {
+                            e.preventDefault();
+                            armTextInputBorderOnly(e.currentTarget);
+                          }
+                        }}
                         onChange={(e) => setEditTitle(e.target.value)}
                         maxLength={80}
                         placeholder="Title"
@@ -2434,6 +2922,15 @@ export const AlbumPickerModal = forwardRef<
                         id="edit-bg-creator"
                         type="text"
                         value={editCreator}
+                        onKeyDown={(e) => {
+                          if (
+                            e.key === 'Enter' &&
+                            isActivelyEditingTextElement(e.currentTarget)
+                          ) {
+                            e.preventDefault();
+                            armTextInputBorderOnly(e.currentTarget);
+                          }
+                        }}
                         onChange={(e) => setEditCreator(e.target.value)}
                         maxLength={64}
                         placeholder="Author"
@@ -2451,11 +2948,52 @@ export const AlbumPickerModal = forwardRef<
                         id="edit-bg-album"
                         type="text"
                         value={editAlbum}
+                        onKeyDown={(e) => {
+                          if (
+                            e.key === 'Enter' &&
+                            isActivelyEditingTextElement(e.currentTarget)
+                          ) {
+                            e.preventDefault();
+                            armTextInputBorderOnly(e.currentTarget);
+                          }
+                        }}
                         onChange={(e) => setEditAlbum(e.target.value)}
                         maxLength={48}
                         placeholder="e.g. Autumn, Holiday (leave blank for untagged)"
                         className="min-h-[38px] w-full rounded-xl border border-white/15 bg-black/45 px-3 text-xs text-white placeholder:text-white/40 focus:border-white/40 focus:outline-none"
                       />
+                      {namedAlbums.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {namedAlbums.map((album) => {
+                            const active = getAlbumPoolKey(editAlbum) === album.key;
+                            return (
+                              <button
+                                key={album.key}
+                                type="button"
+                                onClick={() =>
+                                  setEditAlbum((prev) =>
+                                    getAlbumPoolKey(prev) === album.key ? '' : album.label
+                                  )
+                                }
+                                className={`inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-medium transition-colors ${
+                                  active
+                                    ? 'bg-white font-semibold text-[#07080A]'
+                                    : 'border border-white/15 bg-white/5 text-white/80 hover:bg-white/12'
+                                }`}
+                              >
+                                <span className="max-w-[140px] truncate">{album.label}</span>
+                                <span
+                                  className={`tabular-nums text-[10px] ${
+                                    active ? 'text-[#07080A]/70' : 'text-white/50'
+                                  }`}
+                                >
+                                  {album.count}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -2561,19 +3099,29 @@ export const AlbumPickerModal = forwardRef<
 
       {showSearchQrModal && (
         <QrImageSearchModal
-          defaultAlbum={urlAlbumInput}
+          defaultAlbum={searchAlbumInput}
           defaultQuery={searchQuery}
-          onReceiveSearchQuery={(receivedQuery, receivedAlbum, receivedTags) => {
+          defaultSources={selectedSearchSources}
+          onReceiveSearchQuery={(
+            receivedQuery,
+            receivedAlbum,
+            receivedTags,
+            receivedSources
+          ) => {
+            setSectionTab('search');
             setSearchQuery(receivedQuery);
-            if (receivedAlbum !== undefined) setUrlAlbumInput(receivedAlbum);
+            if (receivedAlbum !== undefined) setSearchAlbumInput(receivedAlbum);
             if (receivedTags && receivedTags.length > 0) {
               setSearchWeatherTags(receivedTags);
             }
+            if (receivedSources && receivedSources.length > 0) {
+              setSelectedSearchSources(receivedSources);
+            }
             setFocus('ap-search-btn');
-            void runImageSearch(receivedQuery);
+            void runImageSearch(receivedQuery, receivedSources);
           }}
           onReceiveBatchItems={(items, receivedAlbum, receivedTags) => {
-            const cleanAlbum = normalizeAlbumName(receivedAlbum ?? urlAlbumInput);
+            const cleanAlbum = normalizeAlbumName(receivedAlbum ?? searchAlbumInput);
             const albumKey = getAlbumPoolKey(cleanAlbum);
             onAddCustomUrlBatch(
               items,
@@ -2582,7 +3130,10 @@ export const AlbumPickerModal = forwardRef<
             );
             setSelectedSearchIds({});
             setSearchResults([]);
-            setUrlAlbumInput('');
+            setActiveSearchQuery('');
+            setSearchPage(1);
+            setHasMoreSearchResults(false);
+            setSearchAlbumInput('');
             setBrowseFilter(albumKey ? `album:${albumKey}` : 'custom-urls');
             setFocus('ap-tab-images');
             setSectionTab('images');

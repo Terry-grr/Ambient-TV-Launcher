@@ -99,6 +99,7 @@ interface TvSystemSettingsPlugin {
   startQrImageSearchSession(options?: {
     defaultAlbum?: string;
     defaultQuery?: string;
+    defaultSources?: string[];
   }): Promise<{
     url: string;
     token: string;
@@ -106,6 +107,7 @@ interface TvSystemSettingsPlugin {
     port: number;
   }>;
   stopQrImageSearchSession(): Promise<void>;
+  clearImageCache(): Promise<void>;
   addListener(
     eventName: 'qrPasteReceived',
     listenerFunc: (event: QrPasteReceivedPayload) => void
@@ -151,6 +153,7 @@ export interface QrImageSearchReceivedPayload {
   query?: string;
   album?: string;
   weatherTags?: WeatherTag[];
+  sources?: string[];
   items?: QrImageSearchPickedItem[];
 }
 
@@ -533,6 +536,16 @@ export async function addAndroidQrPasteListener(
   }
 }
 
+export async function clearNativeImageCache(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await TvSystemSettings.clearImageCache();
+  } catch {
+    // Ignore native cache cleanup failures
+  }
+}
+
+
 export interface QrUploadedPhotoPayload {
   token: string;
   filePath: string;
@@ -590,7 +603,8 @@ export async function addAndroidQrPhotoUploadListener(
 
 export async function startAndroidQrImageSearchSession(
   defaultAlbum?: string,
-  defaultQuery?: string
+  defaultQuery?: string,
+  defaultSources?: string[]
 ): Promise<QrPasteSessionInfo> {
   if (!Capacitor.isNativePlatform()) {
     throw new Error('Phone QR Image Search local Wi-Fi server runs in the Android TV app.');
@@ -598,6 +612,7 @@ export async function startAndroidQrImageSearchSession(
   return await TvSystemSettings.startQrImageSearchSession({
     ...(defaultAlbum ? { defaultAlbum } : {}),
     ...(defaultQuery ? { defaultQuery } : {}),
+    ...(defaultSources && defaultSources.length > 0 ? { defaultSources } : {}),
   });
 }
 

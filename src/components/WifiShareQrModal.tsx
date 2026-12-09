@@ -9,7 +9,11 @@ import {
 } from 'react';
 import { Check, Eye, EyeOff, Trash2, Wifi, X } from 'lucide-react';
 import { WifiSecurityType } from '../types/launcher';
-import { armTextInputBorderOnly, isTextInputElement } from '../utils/tvTextInput';
+import {
+  armTextInputBorderOnly,
+  isActivelyEditingTextElement,
+  isTextInputElement,
+} from '../utils/tvTextInput';
 import { QrCodeSvg } from './QrCodeSvg';
 
 export interface WifiShareQrHandle {
@@ -66,6 +70,7 @@ export const WifiShareQrModal = forwardRef<
     );
     const focusedIdRef = useRef<string>(focusedId);
     focusedIdRef.current = focusedId;
+    const lastScrolledFocusRef = useRef<string | null>(null);
     const setFocus = useCallback((nextId: string) => {
       focusedIdRef.current = nextId;
       setFocusedId(nextId);
@@ -141,6 +146,10 @@ export const WifiShareQrModal = forwardRef<
         if (document.activeElement !== el) {
           el.focus({ preventScroll: true });
         }
+        if (lastScrolledFocusRef.current === focusedId) {
+          return;
+        }
+        lastScrolledFocusRef.current = focusedId;
         el.scrollIntoView({
           block: 'nearest',
           inline: 'nearest',
@@ -328,6 +337,15 @@ export const WifiShareQrModal = forwardRef<
                     value={ssid}
                     data-tv-focus={focusedId === 'wq-ssid-input' ? 'true' : undefined}
                     onFocus={() => setFocus('wq-ssid-input')}
+                    onKeyDown={(e) => {
+                      if (
+                        e.key === 'Enter' &&
+                        isActivelyEditingTextElement(e.currentTarget)
+                      ) {
+                        e.preventDefault();
+                        armTextInputBorderOnly(e.currentTarget);
+                      }
+                    }}
                     onChange={(e) => {
                       setSsid(e.target.value);
                       setNotice(null);
@@ -396,6 +414,15 @@ export const WifiShareQrModal = forwardRef<
                             focusedId === 'wq-pass-input' ? 'true' : undefined
                           }
                           onFocus={() => setFocus('wq-pass-input')}
+                          onKeyDown={(e) => {
+                            if (
+                              e.key === 'Enter' &&
+                              isActivelyEditingTextElement(e.currentTarget)
+                            ) {
+                              e.preventDefault();
+                              armTextInputBorderOnly(e.currentTarget);
+                            }
+                          }}
                           onChange={(e) => {
                             setPassword(e.target.value);
                             setNotice(null);

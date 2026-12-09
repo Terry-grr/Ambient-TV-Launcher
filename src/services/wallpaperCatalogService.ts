@@ -6,8 +6,10 @@ import {
   fetchPolyHavenCatalogItems,
   normalizePermissiveLicense,
 } from './imageSearchService';
+import { clearNativeImageCache } from './systemSettings';
 
 const REMOTE_CACHE_KEY = 'ambient_tv_remote_catalog_v2';
+const PURGED_LINKS_KEY = 'ambient_tv_purged_links_v1';
 
 export const SEED_CURATED_WALLPAPERS: WallpaperItem[] = (
   seedCatalogRaw as WallpaperItem[]
@@ -18,17 +20,152 @@ export const SEED_CURATED_WALLPAPERS: WallpaperItem[] = (
     item.weatherTags && item.weatherTags.length > 0 ? item.weatherTags : ['none'],
 }));
 
-export function loadMergedCuratedCatalog(): WallpaperItem[] {
-  let cached: WallpaperItem[] = [];
+const BUILTIN_CURATED_IDS = new Set<string>([
+  ...CURATED_WALLPAPERS.map((item) => item.id),
+  ...SEED_CURATED_WALLPAPERS.map((item) => item.id),
+]);
+
+export function isBuiltinCuratedWallpaperId(id: string): boolean {
+  return BUILTIN_CURATED_IDS.has(id);
+}
+
+function readRemoteCacheItems(): WallpaperItem[] {
   try {
     const raw = localStorage.getItem(REMOTE_CACHE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) cached = parsed as WallpaperItem[];
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed as WallpaperItem[];
+  } catch {
+    return [];
+  }
+}
+
+function writeRemoteCacheItems(items: WallpaperItem[]): void {
+  try {
+    const remoteOnly = items.filter((w) => w?.id && !BUILTIN_CURATED_IDS.has(w.id));
+    if (remoteOnly.length === 0) {
+      localStorage.removeItem(REMOTE_CACHE_KEY);
+    } else {
+      localStorage.setItem(REMOTE_CACHE_KEY, JSON.stringify(remoteOnly.slice(-420)));
     }
   } catch {
-    cached = [];
+    // Ignore storage quota errors
   }
+}
+
+function readPurgedLinks(): WallpaperItem[] {
+  try {
+    const raw = localStorage.getItem(PURGED_LINKS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid: WallpaperItem[] = [];
+    const seen = new Set<string>();
+    for (const entry of parsed as WallpaperItem[]) {
+      if (!entry?.id || !entry?.imageUrl || seen.has(entry.id)) continue;
+      if (BUILTIN_CURATED_IDS.has(entry.id)) continue;
+      const safeImage = sanitizeWallpaperImageUrl(entry.imageUrl);
+      if (!safeImage) continue;
+      seen.add(entry.id);
+      valid.push({
+        id: entry.id,
+        title: entry.title || 'Untitled',
+        creator: entry.creator || 'Open Archive',
+        sourceUrl: isSafeHttpUrl(entry.sourceUrl)
+          ? entry.sourceUrl
+          : 'https://commons.wikimedia.org/',
+        imageUrl: safeImage,
+        sourceType: 'curated',
+        ...(entry.category ? { category: entry.category } : {}),
+        weatherTags:
+          entry.weatherTags && entry.weatherTags.length > 0
+            ? entry.weatherTags
+            : ['none'],
+      });
+    }
+    return valid;
+  } catch {
+    return [];
+  }
+}
+
+function writePurgedLinks(items: WallpaperItem[]): void {
+  try {
+    if (items.length === 0) {
+      localStorage.removeItem(PURGED_LINKS_KEY);
+    } else {
+      localStorage.setItem(PURGED_LINKS_KEY, JSON.stringify(items.slice(-420)));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getPurgedCatalogLinksCount(): number {
+  return readPurgedLinks().length;
+}
+
+export function purgeRemoteCatalogItems(purgedItems: WallpaperItem[]): WallpaperItem[] {
+  const targets = purgedItems.filter((item) => item?.id && !BUILTIN_CURATED_IDS.has(item.id));
+  if (targets.length === 0) {
+    return loadMergedCuratedCatalog();
+  }
+  const targetIds = new Set(targets.map((item) => item.id));
+  const currentRemote = readRemoteCacheItems();
+  writeRemoteCacheItems(currentRemote.filter((item) => !targetIds.has(item.id)));
+
+  const existingPurged = readPurgedLinks();
+  const mergedPurgedMap = new Map<string, WallpaperItem>();
+  for (const item of [...existingPurged, ...targets]) {
+    if (!item?.id || BUILTIN_CURATED_IDS.has(item.id)) continue;
+    mergedPurgedMap.set(item.id, {
+      id: item.id,
+      title: item.title,
+      creator: item.creator,
+      sourceUrl: item.sourceUrl,
+      imageUrl: item.imageUrl,
+      sourceType: 'curated',
+      ...(item.category ? { category: item.category } : {}),
+      weatherTags: item.weatherTags && item.weatherTags.length > 0 ? item.weatherTags : ['none'],
+    });
+  }
+  writePurgedLinks(Array.from(mergedPurgedMap.values()));
+  return loadMergedCuratedCatalog();
+}
+
+export function restorePurgedRemoteCatalogItems(): WallpaperItem[] {
+  const purged = readPurgedLinks();
+  if (purged.length === 0) {
+    return loadMergedCuratedCatalog();
+  }
+  const existingRemote = readRemoteCacheItems();
+  const mergedMap = new Map<string, WallpaperItem>();
+  for (const item of [...existingRemote, ...purged]) {
+    if (!item?.id || BUILTIN_CURATED_IDS.has(item.id)) continue;
+    if (!mergedMap.has(item.id)) {
+      mergedMap.set(item.id, item);
+    }
+  }
+  writeRemoteCacheItems(Array.from(mergedMap.values()));
+  writePurgedLinks([]);
+  return loadMergedCuratedCatalog();
+}
+
+export async function clearDeviceImageCaches(): Promise<void> {
+  await clearNativeImageCache();
+  try {
+    if (typeof window !== 'undefined' && 'caches' in window) {
+      const names = await window.caches.keys();
+      await Promise.all(names.map((name) => window.caches.delete(name)));
+    }
+  } catch {
+    // Ignore browser cache API restrictions
+  }
+}
+
+export function loadMergedCuratedCatalog(): WallpaperItem[] {
+  const cached = readRemoteCacheItems();
 
   const seen = new Set<string>();
   const merged: WallpaperItem[] = [];
@@ -390,15 +527,19 @@ export async function refreshOpenArchiveCatalog(
 
   if (fresh.length > 0) {
     try {
-      const existing = loadMergedCuratedCatalog();
+      const existing = readRemoteCacheItems();
       const map = new Map<string, WallpaperItem>();
+      const freshIds = new Set<string>();
       for (const item of [...existing, ...fresh]) {
+        if (!item?.id || BUILTIN_CURATED_IDS.has(item.id)) continue;
         if (!map.has(item.id)) map.set(item.id, item);
       }
-      const remoteOnly = Array.from(map.values()).filter(
-        (w) => !w.id.startsWith('curated-')
-      );
-      localStorage.setItem(REMOTE_CACHE_KEY, JSON.stringify(remoteOnly.slice(0, 420)));
+      for (const item of fresh) {
+        if (item?.id) freshIds.add(item.id);
+      }
+      writeRemoteCacheItems(Array.from(map.values()));
+      const remainingPurged = readPurgedLinks().filter((item) => !freshIds.has(item.id));
+      writePurgedLinks(remainingPurged);
     } catch {
       // Ignore storage quota errors
     }

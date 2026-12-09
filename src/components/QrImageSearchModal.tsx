@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Search, Smartphone, Wifi, X } from 'lucide-react';
+import { SEARCH_ARCHIVE_SOURCES, SearchArchiveName } from '../services/imageSearchService';
 import { WeatherTag } from '../types/launcher';
 import { isNativeAndroidPlatform } from '../services/nativeApps';
 import {
@@ -23,6 +24,10 @@ const ALLOWED_WEATHER_TAGS = new Set<WeatherTag>([
   'foggy',
 ]);
 
+const ALLOWED_SOURCE_NAMES = new Set<SearchArchiveName>(
+  SEARCH_ARCHIVE_SOURCES.map((s) => s.id)
+);
+
 function normalizeReceivedWeatherTags(raw?: WeatherTag[]): WeatherTag[] {
   if (!Array.isArray(raw)) return ['none'];
   const valid = raw.filter((t): t is WeatherTag => ALLOWED_WEATHER_TAGS.has(t));
@@ -33,13 +38,23 @@ function normalizeReceivedWeatherTags(raw?: WeatherTag[]): WeatherTag[] {
   return valid;
 }
 
+function normalizeReceivedSources(raw?: string[]): SearchArchiveName[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const valid = raw.filter((s): s is SearchArchiveName =>
+    ALLOWED_SOURCE_NAMES.has(s as SearchArchiveName)
+  );
+  return valid.length > 0 ? valid : undefined;
+}
+
 interface QrImageSearchModalProps {
   defaultAlbum?: string;
   defaultQuery?: string;
+  defaultSources?: SearchArchiveName[];
   onReceiveSearchQuery: (
     query: string,
     album?: string,
-    weatherTags?: WeatherTag[]
+    weatherTags?: WeatherTag[],
+    sources?: SearchArchiveName[]
   ) => void;
   onReceiveBatchItems: (
     items: Array<{
@@ -58,6 +73,7 @@ interface QrImageSearchModalProps {
 export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
   defaultAlbum = '',
   defaultQuery = '',
+  defaultSources,
   onReceiveSearchQuery,
   onReceiveBatchItems,
   onClose,
@@ -65,6 +81,8 @@ export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
   const isNative = isNativeAndroidPlatform();
   const normalizedAlbum = normalizeAlbumName(defaultAlbum);
   const normalizedQuery = sanitizeWallpaperText(defaultQuery, 100);
+  const defaultSourcesKey =
+    defaultSources && defaultSources.length > 0 ? defaultSources.join('|') : '';
   const [session, setSession] = useState<QrPasteSessionInfo | null>(null);
   const [loading, setLoading] = useState<boolean>(isNative);
   const [error, setError] = useState<string | null>(null);
@@ -83,9 +101,13 @@ export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
     setError(null);
     activeTokenRef.current = null;
     try {
+      const sourceList = defaultSourcesKey
+        ? defaultSourcesKey.split('|')
+        : undefined;
       const next = await startAndroidQrImageSearchSession(
         normalizedAlbum,
-        normalizedQuery
+        normalizedQuery,
+        sourceList
       );
       activeTokenRef.current = next.token;
       setSession(next);
@@ -99,7 +121,7 @@ export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [isNative, normalizedAlbum, normalizedQuery]);
+  }, [isNative, normalizedAlbum, normalizedQuery, defaultSourcesKey]);
 
   useEffect(() => {
     const onSubBack = (e: Event) => {
@@ -161,7 +183,8 @@ export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
         return;
       }
 
-      onQueryRef.current(cleanQuery, cleanAlbum || undefined, cleanTags);
+      const cleanSources = normalizeReceivedSources(payload.sources);
+      onQueryRef.current(cleanQuery, cleanAlbum || undefined, cleanTags, cleanSources);
       onCloseRef.current();
     }).then((unsub) => {
       if (disposed) {

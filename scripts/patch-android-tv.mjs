@@ -309,6 +309,7 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
+import android.webkit.WebView;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -2175,10 +2176,64 @@ public class TvSystemSettingsPlugin extends Plugin {
         return true;
     }
 
-    private String buildQrImageSearchHtml(String token, String defaultAlbum, String defaultQuery) {
+    private String sanitizeSearchSourceName(String raw) {
+        if (raw == null) return null;
+        String clean = raw.trim();
+        if ("Wikimedia Commons".equals(clean)
+            || "Openverse".equals(clean)
+            || "Poly Haven".equals(clean)
+            || "NASA Archive".equals(clean)
+            || "Cleveland Museum".equals(clean)
+            || "Art Institute of Chicago".equals(clean)) {
+            return clean;
+        }
+        return null;
+    }
+
+    private String buildDefaultSourcesJsArray(JSArray rawSources) {
+        String[] all = new String[] {
+            "Wikimedia Commons",
+            "Openverse",
+            "Poly Haven",
+            "NASA Archive",
+            "Cleveland Museum",
+            "Art Institute of Chicago"
+        };
+        if (rawSources == null || rawSources.length() == 0) {
+            StringBuilder sb = new StringBuilder("[");
+            for (int i = 0; i < all.length; i++) {
+                if (i > 0) sb.append(',');
+                sb.append('"').append(all[i]).append('"');
+            }
+            sb.append(']');
+            return sb.toString();
+        }
+        java.util.List<String> valid = new java.util.ArrayList<>();
+        for (int i = 0; i < rawSources.length(); i++) {
+            String s = sanitizeSearchSourceName(rawSources.optString(i, ""));
+            if (s != null && !valid.contains(s)) {
+                valid.add(s);
+            }
+        }
+        if (valid.isEmpty()) {
+            return buildDefaultSourcesJsArray(null);
+        }
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < valid.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append('"').append(valid.get(i)).append('"');
+        }
+        sb.append(']');
+        return sb.toString();
+    }
+
+    private String buildQrImageSearchHtml(String token, String defaultAlbum, String defaultQuery, String defaultSourcesJs) {
         String safePath = "/s/" + escapeHtmlText(token);
         String safeAlbum = escapeHtmlText(defaultAlbum != null ? defaultAlbum : "");
         String safeQuery = escapeHtmlText(defaultQuery != null ? defaultQuery : "");
+        String safeSourcesJs = (defaultSourcesJs != null && !defaultSourcesJs.isEmpty())
+            ? defaultSourcesJs
+            : "['Wikimedia Commons','Openverse','Poly Haven','NASA Archive','Cleveland Museum','Art Institute of Chicago']";
         return "<!doctype html><html lang=\\"en\\"><head>"
             + "<meta charset=\\"utf-8\\">"
             + "<meta name=\\"viewport\\" content=\\"width=device-width,initial-scale=1\\">"
@@ -2211,11 +2266,15 @@ public class TvSystemSettingsPlugin extends Plugin {
             + "</style></head><body><div class=\\"wrap\\">"
             + "<div class=\\"card\\">"
             + "<h1>Search Widescreen Backdrops</h1>"
-            + "<p>Send a search phrase to your TV screen, or search Wikimedia, Openverse, Poly Haven (CC0) &amp; open museums right here for 1280×720+ free-use images · Powered by Poly Haven.</p>"
+            + "<p>Send a search phrase to your TV screen, or search selected free-use public archives right here for 1280×720+ landscape HD images · Powered by Poly Haven.</p>"
             + "<input id=\\"q\\" type=\\"text\\" maxlength=\\"100\\" value=\\"" + safeQuery + "\\" placeholder=\\"e.g. aurora borealis, autumn mountain, nebula\\" aria-label=\\"Search keywords\\">"
             + "<div class=\\"row\\">"
             + "<button type=\\"button\\" id=\\"btnTv\\" class=\\"sec\\">Search on TV</button>"
             + "<button type=\\"button\\" id=\\"btnPhone\\" class=\\"pri\\">Search on Phone</button>"
+            + "</div>"
+            + "<div style=\\"margin-top:12px\\">"
+            + "<div style=\\"font-size:11px;font-weight:600;color:rgba(248,250,252,.65);margin-bottom:4px\\">Search Sources</div>"
+            + "<div id=\\"srcs\\" class=\\"tags\\" style=\\"margin-top:0\\"></div>"
             + "</div>"
             + "<div style=\\"margin-top:12px\\">"
             + "<input id=\\"alb\\" type=\\"text\\" maxlength=\\"48\\" value=\\"" + safeAlbum + "\\" placeholder=\\"Album name (optional, e.g. Autumn)\\" aria-label=\\"Album name\\">"
@@ -2230,13 +2289,20 @@ public class TvSystemSettingsPlugin extends Plugin {
             + "<button type=\\"button\\" id=\\"btnSend\\" class=\\"pri\\" style=\\"flex:0 0 auto;min-height:36px;padding:6px 14px\\">Send Selected (0)</button>"
             + "</div>"
             + "<div id=\\"grid\\" class=\\"grid\\"></div>"
+            + "<div id=\\"moreRow\\" class=\\"row\\" style=\\"margin-top:12px;display:none\\">"
+            + "<button type=\\"button\\" id=\\"btnMore\\" class=\\"sec\\">More Results</button>"
+            + "</div>"
             + "</div></div>"
             + "<script>"
             + "var PATH='" + safePath + "';"
-            + "var qEl=document.getElementById('q'),albEl=document.getElementById('alb'),stEl=document.getElementById('st'),gridEl=document.getElementById('grid'),resCard=document.getElementById('resCard'),cntEl=document.getElementById('cnt'),btnSend=document.getElementById('btnSend'),btnAll=document.getElementById('btnAll');"
+            + "var qEl=document.getElementById('q'),albEl=document.getElementById('alb'),stEl=document.getElementById('st'),gridEl=document.getElementById('grid'),resCard=document.getElementById('resCard'),cntEl=document.getElementById('cnt'),btnSend=document.getElementById('btnSend'),btnAll=document.getElementById('btnAll'),moreRow=document.getElementById('moreRow'),btnMore=document.getElementById('btnMore');"
+            + "var allSrcs=[['Wikimedia Commons','Wikimedia Commons'],['Openverse','Openverse'],['Poly Haven','Poly Haven (CC0)'],['NASA Archive','NASA Archive'],['Cleveland Museum','Cleveland Museum'],['Art Institute of Chicago','Art Institute of Chicago']];"
+            + "var selSrc=" + safeSourcesJs + ";"
             + "var weatherOpts=[['none','Always Eligible'],['clear','Sunny'],['cloudy','Cloudy'],['rainy','Rainy'],['stormy','Stormy'],['snowy','Snowy'],['foggy','Foggy']];"
-            + "var wTags=['none'],results=[],sel={};"
+            + "var wTags=['none'],results=[],sel={},curQuery='',curSources=[],curPage=1,hasMore=false,loadingMore=false;"
             + "function msg(t,c){stEl.className='st '+(c||'');stEl.textContent=t;}"
+            + "function renderSources(){var box=document.getElementById('srcs');box.innerHTML='';var allOn=selSrc.length===allSrcs.length;var ab=document.createElement('button');ab.type='button';ab.className='tag'+(allOn?' on':'');ab.textContent=allOn?'Clear All':'All Sources';ab.onclick=function(){selSrc=allOn?[]:allSrcs.map(function(o){return o[0];});renderSources();};box.appendChild(ab);allSrcs.forEach(function(o){var on=selSrc.indexOf(o[0])>=0;var b=document.createElement('button');b.type='button';b.className='tag'+(on?' on':'');b.textContent=(on?'✓ ':'')+o[1];b.onclick=function(){var ix=selSrc.indexOf(o[0]);if(ix>=0)selSrc.splice(ix,1);else selSrc.push(o[0]);renderSources();};box.appendChild(b);});}"
+            + "renderSources();"
             + "function renderTags(){var box=document.getElementById('tags');box.innerHTML='';weatherOpts.forEach(function(o){var b=document.createElement('button');b.type='button';b.className='tag'+(wTags.indexOf(o[0])>=0?' on':'');b.textContent=o[1];b.onclick=function(){if(o[0]==='none'){wTags=['none'];}else{var arr=wTags.filter(function(x){return x!=='none';});var idx=arr.indexOf(o[0]);if(idx>=0)arr.splice(idx,1);else arr.push(o[0]);wTags=arr.length?arr:['none'];}renderTags();};box.appendChild(b);});}"
             + "renderTags();"
             + "function isWide(w,h){if(!(w>=1280&&h>=720))return false;var r=w/h;if(r<1.25||r>2.45)return false;return Math.min(h,Math.round(w*9/16))>=720;}"
@@ -2244,23 +2310,26 @@ public class TvSystemSettingsPlugin extends Plugin {
             + "function cleanTxt(s,m){return String(s||'').replace(/<[^>]+>/g,' ').replace(/&amp;/gi,'&').replace(/\\\\s+/g,' ').trim().slice(0,m);}"
             + "function normLic(raw){var l=cleanTxt(raw,40).toLowerCase();if(!l||/\\\\b(nc|nd|non-commercial|noncommercial|no-derivatives|all rights reserved|fair use|non-free|restricted)\\\\b/.test(l)||(l.indexOf('copyrighted')>=0&&l.indexOf('copyrighted free use')<0))return null;if(l.indexOf('cc0')>=0)return 'CC0';if(l.indexOf('public domain')>=0||l==='pd'||l==='pdm'||l.indexOf('no known copyright')>=0)return 'Public Domain';if(/cc[\\\\s-]*by/.test(l))return cleanTxt(raw,24);if(l.indexOf('gfdl')>=0)return 'GFDL';return null;}"
             + "function updateSendBtn(){var n=Object.keys(sel).filter(function(k){return sel[k];}).length;btnSend.textContent='Send Selected ('+n+')';btnSend.disabled=n===0;}"
-            + "function renderGrid(){gridEl.innerHTML='';cntEl.textContent=results.length+' landscape HD results';resCard.style.display=results.length?'block':'none';results.forEach(function(r){var d=document.createElement('div');d.className='item'+(sel[r.id]?' sel':'');d.innerHTML='<img loading=\\"lazy\\" referrerpolicy=\\"no-referrer\\" alt=\\"\\"><div class=\\"chk\\">'+(sel[r.id]?'✓':'')+'</div><div class=\\"meta\\"><div class=\\"title\\"></div><div class=\\"sub\\"></div></div>';var im=d.querySelector('img');im.onerror=function(){if(r.url&&im.dataset.fb!=='1'&&im.src!==r.url){im.dataset.fb='1';im.src=r.url;}else{im.style.opacity='0.15';}};im.src=r.previewUrl;d.querySelector('.title').textContent=r.title;d.querySelector('.sub').textContent=r.sourceName+' · '+r.width+'×'+r.height+' · '+r.licenseLabel;d.onclick=function(){sel[r.id]=!sel[r.id];renderGrid();};gridEl.appendChild(d);});updateSendBtn();}"
-            + "btnAll.onclick=function(){var allSel=results.length>0&&results.every(function(r){return sel[r.id];});results.forEach(function(r){sel[r.id]=!allSel;});renderGrid();};"
-            + "document.getElementById('btnTv').onclick=function(){var q=cleanTxt(qEl.value,100);if(!q){msg('Enter search keywords first.','err');return;}msg('Sending query to TV...');fetch(PATH,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'query',query:q,album:cleanTxt(albEl.value,48),weatherTags:wTags})}).then(function(r){return r.json();}).then(function(d){if(d&&d.ok)msg('Sent! Results are now loading on your TV.','ok');else msg((d&&d.error)||'Failed to send.','err');}).catch(function(){msg('Connection lost. Check Wi-Fi.','err');});};"
+            + "function renderGrid(keepScroll){var sy=keepScroll?window.scrollY:0;gridEl.innerHTML='';cntEl.textContent=results.length+' landscape HD results';resCard.style.display=results.length?'block':'none';moreRow.style.display=(results.length&&hasMore)?'flex':'none';results.forEach(function(r){var d=document.createElement('div');d.className='item'+(sel[r.id]?' sel':'');d.innerHTML='<img loading=\\"lazy\\" referrerpolicy=\\"no-referrer\\" alt=\\"\\"><div class=\\"chk\\">'+(sel[r.id]?'✓':'')+'</div><div class=\\"meta\\"><div class=\\"title\\"></div><div class=\\"sub\\"></div></div>';var im=d.querySelector('img');im.onerror=function(){if(r.url&&im.dataset.fb!=='1'&&im.src!==r.url){im.dataset.fb='1';im.src=r.url;}else{im.style.opacity='0.15';}};im.src=r.previewUrl;d.querySelector('.title').textContent=r.title;d.querySelector('.sub').textContent=r.sourceName+' · '+r.width+'×'+r.height+' · '+r.licenseLabel;d.onclick=function(){sel[r.id]=!sel[r.id];renderGrid(true);};gridEl.appendChild(d);});updateSendBtn();if(keepScroll)window.scrollTo(0,sy);}"
+            + "btnAll.onclick=function(){var allSel=results.length>0&&results.every(function(r){return sel[r.id];});results.forEach(function(r){sel[r.id]=!allSel;});renderGrid(true);};"
+            + "document.getElementById('btnTv').onclick=function(){var q=cleanTxt(qEl.value,100);if(!q){msg('Enter search keywords first.','err');return;}if(!selSrc.length){msg('Select at least one image source first.','err');return;}msg('Sending query to TV...');fetch(PATH,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'query',query:q,album:cleanTxt(albEl.value,48),weatherTags:wTags,sources:selSrc})}).then(function(r){return r.json();}).then(function(d){if(d&&d.ok)msg('Sent! Results are now loading on your TV.','ok');else msg((d&&d.error)||'Failed to send.','err');}).catch(function(){msg('Connection lost. Check Wi-Fi.','err');});};"
             + "function wmThumb960(raw){var ix=raw.lastIndexOf('/');if(ix<0)return raw;var fn=raw.slice(ix+1).replace(/^[0-9]+px-/,'960px-');return raw.slice(0,ix+1)+fn;}"
-            + "function searchWm(q){var u='https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch='+encodeURIComponent(q+' filetype:bitmap filew:>1279')+'&gsrnamespace=6&gsrlimit=24&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1920&format=json&origin=*';return fetch(u).then(function(r){return r.json();}).then(function(d){var o=[];Object.values((d&&d.query&&d.query.pages)||{}).forEach(function(p){var info=p.imageinfo&&p.imageinfo[0];if(!info||!isWide(info.width,info.height))return;if(info.mime!=='image/jpeg'&&info.mime!=='image/webp'&&info.mime!=='image/png')return;var lic=normLic(info.extmetadata&&info.extmetadata.LicenseShortName&&info.extmetadata.LicenseShortName.value);if(!lic)return;var raw=httpsUrl((info.thumburl||info.url||'').split('?')[0]);if(!raw)return;var t=cleanTxt(p.title.replace(/^File:/,'').replace(/[.][^.]+$/,'').replace(/_/g,' '),80);if(!t)return;o.push({id:'wm-'+p.pageid,title:t,creator:cleanTxt(info.extmetadata&&info.extmetadata.Artist&&info.extmetadata.Artist.value,64)||'Wikimedia Commons',licenseLabel:lic,url:raw,previewUrl:raw.indexOf('/thumb/')>=0?wmThumb960(raw):raw,sourceUrl:info.descriptionurl||raw,width:Math.min(info.width,1920),height:Math.round((Math.min(info.width,1920)*info.height)/info.width),sourceName:'Wikimedia Commons'});});return o;}).catch(function(){return [];});}"
-            + "function searchOv(q){var u='https://api.openverse.org/v1/images/?q='+encodeURIComponent(q)+'&size=large&license=cc0,pdm,by,by-sa&page_size=28&mature=false';return fetch(u).then(function(r){return r.json();}).then(function(d){var o=[];(d&&d.results||[]).forEach(function(e){if(!e||!e.url||!isWide(e.width,e.height))return;var lic=normLic((e.license||'')+' '+(e.license_version||''));if(!lic)return;o.push({id:'ov-'+e.id,title:cleanTxt(e.title,80)||'Openverse Image',creator:cleanTxt(e.creator,64)||'Openverse Contributor',licenseLabel:lic,url:e.url,previewUrl:e.thumbnail||e.url,sourceUrl:e.foreign_landing_url||e.url,width:e.width,height:e.height,sourceName:'Openverse'});});return o;}).catch(function(){return [];});}"
-            + "function searchCma(q){var u='https://openaccess-api.clevelandart.org/api/artworks/?has_image=1&cc0=1&q='+encodeURIComponent(q)+'&limit=24';return fetch(u).then(function(r){return r.json();}).then(function(d){var o=[];(d&&d.data||[]).forEach(function(a){var img=a.images&&(a.images.print||a.images.web);var web=a.images&&a.images.web;if(!img||!img.url||!isWide(Number(img.width),Number(img.height)))return;o.push({id:'cma-'+a.id,title:cleanTxt(a.title,80)||'Artwork',creator:cleanTxt(a.creators&&a.creators[0]&&a.creators[0].description,64)||'Cleveland Museum of Art',licenseLabel:'CC0',url:httpsUrl(img.url),previewUrl:httpsUrl((web&&web.url)||img.url),sourceUrl:a.url||('https://www.clevelandart.org/art/'+a.id),width:Number(img.width),height:Number(img.height),sourceName:'Cleveland Museum'});});return o;}).catch(function(){return [];});}"
-            + "function searchArtic(q){var u='https://api.artic.edu/api/v1/artworks/search?q='+encodeURIComponent(q)+'&query%5Bterm%5D%5Bis_public_domain%5D=true&limit=24&fields=id,title,artist_display,image_id,thumbnail';return fetch(u).then(function(r){return r.json();}).then(function(d){var rawB=(d&&d.config&&d.config.iiif_url)||'https://www.artic.edu/iiif/2';var b=rawB.replace(new RegExp('/+$'),'');var o=[];(d&&d.data||[]).forEach(function(a){var t=a.thumbnail;if(!a.image_id||!t||!isWide(Number(t.width),Number(t.height)))return;var origW=Number(t.width),origH=Number(t.height),w=origW>=1686?1686:origW,h=Math.round((w*origH)/origW),seg=origW>=1686?'1686,':'full';o.push({id:'artic-'+a.id,title:cleanTxt(a.title,80)||'Artwork',creator:cleanTxt(String(a.artist_display||'').split(String.fromCharCode(10))[0],64)||'Art Institute of Chicago',licenseLabel:'CC0',url:b+'/'+encodeURIComponent(a.image_id)+'/full/'+seg+'/0/default.jpg',previewUrl:b+'/'+encodeURIComponent(a.image_id)+'/full/843,/0/default.jpg',sourceUrl:'https://www.artic.edu/artworks/'+a.id,width:w,height:h,sourceName:'Art Institute of Chicago'});});return o;}).catch(function(){return [];});}"
+            + "function searchWm(q,pg){var off=Math.max(0,pg-1)*24;var u='https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch='+encodeURIComponent(q+' filetype:bitmap filew:>1279')+'&gsrnamespace=6&gsrlimit=24&gsroffset='+off+'&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1920&format=json&origin=*';return fetch(u).then(function(r){return r.json();}).then(function(d){var o=[];Object.values((d&&d.query&&d.query.pages)||{}).forEach(function(p){var info=p.imageinfo&&p.imageinfo[0];if(!info||!isWide(info.width,info.height))return;if(info.mime!=='image/jpeg'&&info.mime!=='image/webp'&&info.mime!=='image/png')return;var lic=normLic(info.extmetadata&&info.extmetadata.LicenseShortName&&info.extmetadata.LicenseShortName.value);if(!lic)return;var raw=httpsUrl((info.thumburl||info.url||'').split('?')[0]);if(!raw)return;var t=cleanTxt(p.title.replace(/^File:/,'').replace(/[.][^.]+$/,'').replace(/_/g,' '),80);if(!t)return;o.push({id:'wm-'+p.pageid,title:t,creator:cleanTxt(info.extmetadata&&info.extmetadata.Artist&&info.extmetadata.Artist.value,64)||'Wikimedia Commons',licenseLabel:lic,url:raw,previewUrl:raw.indexOf('/thumb/')>=0?wmThumb960(raw):raw,sourceUrl:info.descriptionurl||raw,width:Math.min(info.width,1920),height:Math.round((Math.min(info.width,1920)*info.height)/info.width),sourceName:'Wikimedia Commons'});});return o;}).catch(function(){return [];});}"
+            + "function searchOv(q,pg){var u='https://api.openverse.org/v1/images/?q='+encodeURIComponent(q)+'&size=large&license=cc0,pdm,by,by-sa&page='+pg+'&page_size=28&mature=false';return fetch(u).then(function(r){return r.json();}).then(function(d){var o=[];(d&&d.results||[]).forEach(function(e){if(!e||!e.url||!isWide(e.width,e.height))return;var lic=normLic((e.license||'')+' '+(e.license_version||''));if(!lic)return;o.push({id:'ov-'+e.id,title:cleanTxt(e.title,80)||'Openverse Image',creator:cleanTxt(e.creator,64)||'Openverse Contributor',licenseLabel:lic,url:e.url,previewUrl:e.thumbnail||e.url,sourceUrl:e.foreign_landing_url||e.url,width:e.width,height:e.height,sourceName:'Openverse'});});return o;}).catch(function(){return [];});}"
+            + "function searchCma(q,pg){var sk=Math.max(0,pg-1)*24;var u='https://openaccess-api.clevelandart.org/api/artworks/?has_image=1&cc0=1&q='+encodeURIComponent(q)+'&skip='+sk+'&limit=24';return fetch(u).then(function(r){return r.json();}).then(function(d){var o=[];(d&&d.data||[]).forEach(function(a){var img=a.images&&(a.images.print||a.images.web);var web=a.images&&a.images.web;if(!img||!img.url||!isWide(Number(img.width),Number(img.height)))return;o.push({id:'cma-'+a.id,title:cleanTxt(a.title,80)||'Artwork',creator:cleanTxt(a.creators&&a.creators[0]&&a.creators[0].description,64)||'Cleveland Museum of Art',licenseLabel:'CC0',url:httpsUrl(img.url),previewUrl:httpsUrl((web&&web.url)||img.url),sourceUrl:a.url||('https://www.clevelandart.org/art/'+a.id),width:Number(img.width),height:Number(img.height),sourceName:'Cleveland Museum'});});return o;}).catch(function(){return [];});}"
+            + "function searchArtic(q,pg){var u='https://api.artic.edu/api/v1/artworks/search?q='+encodeURIComponent(q)+'&query%5Bterm%5D%5Bis_public_domain%5D=true&page='+pg+'&limit=24&fields=id,title,artist_display,image_id,thumbnail';return fetch(u).then(function(r){return r.json();}).then(function(d){var rawB=(d&&d.config&&d.config.iiif_url)||'https://www.artic.edu/iiif/2';var b=rawB.replace(new RegExp('/+$'),'');var o=[];(d&&d.data||[]).forEach(function(a){var t=a.thumbnail;if(!a.image_id||!t||!isWide(Number(t.width),Number(t.height)))return;var origW=Number(t.width),origH=Number(t.height),w=origW>=1686?1686:origW,h=Math.round((w*origH)/origW),seg=origW>=1686?'1686,':'full';o.push({id:'artic-'+a.id,title:cleanTxt(a.title,80)||'Artwork',creator:cleanTxt(String(a.artist_display||'').split(String.fromCharCode(10))[0],64)||'Art Institute of Chicago',licenseLabel:'CC0',url:b+'/'+encodeURIComponent(a.image_id)+'/full/'+seg+'/0/default.jpg',previewUrl:b+'/'+encodeURIComponent(a.image_id)+'/full/843,/0/default.jpg',sourceUrl:'https://www.artic.edu/artworks/'+a.id,width:w,height:h,sourceName:'Art Institute of Chicago'});});return o;}).catch(function(){return [];});}"
             + "function probeImg(u){return new Promise(function(res){var i=new Image();i.referrerPolicy='no-referrer';var t=setTimeout(function(){res(null);},4000);i.onload=function(){clearTimeout(t);res(i.naturalWidth>0?{w:i.naturalWidth,h:i.naturalHeight}:null);};i.onerror=function(){clearTimeout(t);res(null);};i.src=u;});}"
+            + "function searchNasa(q,pg){var u='https://images-api.nasa.gov/search?q='+encodeURIComponent(q)+'&media_type=image&page='+pg+'&page_size=6';return fetch(u).then(function(r){return r.json();}).then(function(d){var items=((d&&d.collection&&d.collection.items)||[]).slice(0,6);return Promise.all(items.map(function(e){var m=e&&e.data&&e.data[0],lk=(e&&e.links||[]).find(function(l){return l.render==='image';});if(!m||!m.nasa_id||!m.title||!lk||!lk.href)return Promise.resolve(null);var th=httpsUrl(lk.href),lg=th.replace(/~thumb([.][a-z0-9]+)$/i,'~large$1');return probeImg(lg).then(function(dm){if(!dm||!isWide(dm.w,dm.h))return null;return{id:'nasa-'+m.nasa_id,title:cleanTxt(m.title,80)||'NASA Archive Image',creator:cleanTxt(m.center?'NASA · '+m.center:'NASA Image Archive',64),licenseLabel:'Public Domain',url:lg,previewUrl:th,sourceUrl:'https://images.nasa.gov/details/'+encodeURIComponent(m.nasa_id),width:dm.w,height:dm.h,sourceName:'NASA Archive'};});})).then(function(ls){return ls.filter(Boolean);});}).catch(function(){return [];});}"
             + "function getPhPlates(n,dp,acc){if(!n||typeof n!=='object'||dp>4||acc.length>=2)return;if(typeof n.url==='string'){if(/[.](jpe?g|webp|png)([?].*)?$/i.test(n.url)&&(!n.size||n.size<=14000000))acc.push(httpsUrl(n.url));return;}Object.keys(n).forEach(function(k){if(!/^(raw|dng|cr2|arw|nef|exr|hdr|zip)$/i.test(k))getPhPlates(n[k],dp+1,acc);});}"
-            + "function searchPh(q){var p=window._phCat?Promise.resolve(window._phCat):fetch('https://api.polyhaven.com/assets?type=hdris').then(function(r){return r.json();}).then(function(d){window._phCat=Object.keys(d||{}).map(function(k){return{s:k,m:d[k]};});return window._phCat;});return p.then(function(cat){var toks=q.toLowerCase().split(/[\\\\s,]+/).filter(function(t){return t.length>=2;});if(!toks.length)return[];var allowIn=toks.some(function(t){return/^(indoor|studio|interior|room|loft|warehouse)$/.test(t);});var sc=[];cat.forEach(function(e){var cats=(e.m.categories||[]).map(function(c){return c.toLowerCase();});if(!allowIn&&(cats.indexOf('indoor')>=0||cats.indexOf('studio')>=0))return;var hay=(e.s.replace(/_/g,' ')+' '+(e.m.name||'')+' '+cats.join(' ')+' '+(e.m.tags||[]).join(' ')).toLowerCase();var h=0;toks.forEach(function(t){if(hay.indexOf(t)>=0)h++;});if(h>0)sc.push({s:e.s,m:e.m,sc:h*10+(e.m.backplates?1.5:0)});});sc.sort(function(a,b){return b.sc-a.sc;});return Promise.all(sc.slice(0,5).map(function(it){var s=it.s,m=it.m,auth=Object.keys(m.authors||{}).slice(0,2).join(', ');var cr=cleanTxt((auth?auth+' · ':'')+'Poly Haven',64);var th=m.thumbnail_url||('https://cdn.polyhaven.com/asset_img/thumbs/'+encodeURIComponent(s)+'.png?width=960&format=jpg');var sr='https://polyhaven.com/a/'+encodeURIComponent(s);return fetch('https://api.polyhaven.com/files/'+encodeURIComponent(s)).then(function(r){return r.json();}).then(function(f){var out=[],ps=[];if(f&&f.backplates)getPhPlates(f.backplates,0,ps);var jobs=ps.map(function(u,ix){return probeImg(u).then(function(dm){if(dm&&isWide(dm.w,dm.h))out.push({id:'ph-'+s+'-bp-'+ix,title:cleanTxt(m.name||s,68)+' (Backplate)',creator:cr,licenseLabel:'CC0',url:u,previewUrl:u,sourceUrl:sr,width:dm.w,height:dm.h,sourceName:'Poly Haven'});});});var h2=f&&f.hdri&&f.hdri['2k']&&f.hdri['2k'].tonemapped&&f.hdri['2k'].tonemapped.url;var tu=h2||('https://cdn.polyhaven.com/asset_img/primary/'+encodeURIComponent(s)+'.png?width=1920&format=jpg');jobs.push(probeImg(tu).then(function(dm){if(dm&&isWide(dm.w,dm.h))out.push({id:'ph-'+s,title:cleanTxt(m.name||s,72),creator:cr,licenseLabel:'CC0',url:tu,previewUrl:th,sourceUrl:sr,width:dm.w,height:dm.h,sourceName:'Poly Haven'});}));return Promise.all(jobs).then(function(){return out;});}).catch(function(){return[];});})).then(function(bs){return[].concat.apply([],bs);});}).catch(function(){return [];});}"
-            + "document.getElementById('btnPhone').onclick=function(){var q=cleanTxt(qEl.value,100);if(!q){msg('Enter search keywords first.','err');return;}msg('Searching open archives...');sel={};results=[];renderGrid();Promise.all([searchWm(q),searchOv(q),searchPh(q),searchCma(q),searchArtic(q)]).then(function(parts){var seen={},out=[];var maxL=Math.max.apply(null,parts.map(function(p){return p.length;}).concat([0]));for(var i=0;i<maxL;i++){for(var j=0;j<parts.length;j++){var it=parts[j][i];if(it&&!seen[it.url]){seen[it.url]=true;out.push(it);}}}results=out.slice(0,44);renderGrid();msg(results.length?'Tick the images you want, then tap Send Selected.':'No landscape HD matches (1280×720+ at 16:9) found. Try broader keywords.',results.length?'':'err');});};"
+            + "function searchPh(q,pg){var p=window._phCat?Promise.resolve(window._phCat):fetch('https://api.polyhaven.com/assets?type=hdris').then(function(r){return r.json();}).then(function(d){window._phCat=Object.keys(d||{}).map(function(k){return{s:k,m:d[k]};});return window._phCat;});return p.then(function(cat){var toks=q.toLowerCase().split(/[\\\\s,]+/).filter(function(t){return t.length>=2;});if(!toks.length)return[];var allowIn=toks.some(function(t){return/^(indoor|studio|interior|room|loft|warehouse)$/.test(t);});var sc=[];cat.forEach(function(e){var cats=(e.m.categories||[]).map(function(c){return c.toLowerCase();});if(!allowIn&&(cats.indexOf('indoor')>=0||cats.indexOf('studio')>=0))return;var hay=(e.s.replace(/_/g,' ')+' '+(e.m.name||'')+' '+cats.join(' ')+' '+(e.m.tags||[]).join(' ')).toLowerCase();var h=0;toks.forEach(function(t){if(hay.indexOf(t)>=0)h++;});if(h>0)sc.push({s:e.s,m:e.m,sc:h*10+(e.m.backplates?1.5:0)});});sc.sort(function(a,b){return b.sc-a.sc;});var stIdx=Math.max(0,pg-1)*5;var sl=sc.slice(stIdx,stIdx+5);if(!sl.length)return[];return Promise.all(sl.map(function(it){var s=it.s,m=it.m,auth=Object.keys(m.authors||{}).slice(0,2).join(', ');var cr=cleanTxt((auth?auth+' · ':'')+'Poly Haven',64);var th=m.thumbnail_url||('https://cdn.polyhaven.com/asset_img/thumbs/'+encodeURIComponent(s)+'.png?width=960&format=jpg');var sr='https://polyhaven.com/a/'+encodeURIComponent(s);return fetch('https://api.polyhaven.com/files/'+encodeURIComponent(s)).then(function(r){return r.json();}).then(function(f){var out=[],ps=[];if(f&&f.backplates)getPhPlates(f.backplates,0,ps);var jobs=ps.map(function(u,ix){return probeImg(u).then(function(dm){if(dm&&isWide(dm.w,dm.h))out.push({id:'ph-'+s+'-bp-'+ix,title:cleanTxt(m.name||s,68)+' (Backplate)',creator:cr,licenseLabel:'CC0',url:u,previewUrl:u,sourceUrl:sr,width:dm.w,height:dm.h,sourceName:'Poly Haven'});});});var h2=f&&f.hdri&&f.hdri['2k']&&f.hdri['2k'].tonemapped&&f.hdri['2k'].tonemapped.url;var tu=h2||('https://cdn.polyhaven.com/asset_img/primary/'+encodeURIComponent(s)+'.png?width=1920&format=jpg');jobs.push(probeImg(tu).then(function(dm){if(dm&&isWide(dm.w,dm.h))out.push({id:'ph-'+s,title:cleanTxt(m.name||s,72),creator:cr,licenseLabel:'CC0',url:tu,previewUrl:th,sourceUrl:sr,width:dm.w,height:dm.h,sourceName:'Poly Haven'});}));return Promise.all(jobs).then(function(){return out;});}).catch(function(){return[];});})).then(function(bs){return[].concat.apply([],bs);});}).catch(function(){return [];});}"
+            + "function runSearch(q,pg,append,srcs){var tasks=[];if(srcs.indexOf('Wikimedia Commons')>=0)tasks.push(searchWm(q,pg));if(srcs.indexOf('Openverse')>=0)tasks.push(searchOv(q,pg));if(srcs.indexOf('Poly Haven')>=0)tasks.push(searchPh(q,pg));if(srcs.indexOf('NASA Archive')>=0)tasks.push(searchNasa(q,pg));if(srcs.indexOf('Cleveland Museum')>=0)tasks.push(searchCma(q,pg));if(srcs.indexOf('Art Institute of Chicago')>=0)tasks.push(searchArtic(q,pg));Promise.all(tasks).then(function(parts){var seen={},ids={};if(append){results.forEach(function(r){seen[r.url]=true;ids[r.id]=true;});}var fresh=[];var maxL=Math.max.apply(null,parts.map(function(p){return p.length;}).concat([0]));for(var i=0;i<maxL;i++){for(var j=0;j<parts.length;j++){var it=parts[j][i];if(it&&!seen[it.url]&&!ids[it.id]){seen[it.url]=true;ids[it.id]=true;fresh.push(it);if(fresh.length>=44)break;}}if(fresh.length>=44)break;}loadingMore=false;btnMore.disabled=false;btnMore.textContent='More Results';if(append){if(fresh.length){results=results.concat(fresh);curPage=pg;hasMore=true;msg('Added '+fresh.length+' more ('+results.length+' total). Existing ticks kept.','');}else{hasMore=false;msg('Showing all '+results.length+' matching landscape HD images.','');}}else{results=fresh;curPage=1;hasMore=results.length>0;msg(results.length?'Tick images to import, or tap More Results below.':'No landscape HD matches (1280×720+ at 16:9) found. Try broader keywords.',results.length?'':'err');}renderGrid(append);}).catch(function(){loadingMore=false;btnMore.disabled=false;btnMore.textContent='More Results';msg('Search failed. Check your connection and try again.','err');});}"
+            + "document.getElementById('btnPhone').onclick=function(){var q=cleanTxt(qEl.value,100);if(!q){msg('Enter search keywords first.','err');return;}if(!selSrc.length){msg('Select at least one image source first.','err');return;}curQuery=q;curSources=selSrc.slice();curPage=1;hasMore=false;loadingMore=false;sel={};results=[];renderGrid(false);msg('Searching selected archives...');runSearch(q,1,false,curSources);};"
+            + "btnMore.onclick=function(){if(!curQuery||!curSources.length||loadingMore||!hasMore)return;loadingMore=true;btnMore.disabled=true;btnMore.textContent='Loading More...';msg('Loading more results...');runSearch(curQuery,curPage+1,true,curSources);};"
             + "btnSend.onclick=function(){var picked=results.filter(function(r){return sel[r.id];});if(!picked.length)return;btnSend.disabled=true;msg('Importing '+picked.length+' images to TV...');fetch(PATH,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'batch',album:cleanTxt(albEl.value,48),weatherTags:wTags,items:picked})}).then(function(r){return r.json();}).then(function(d){if(d&&d.ok){msg('Added '+picked.length+' image'+(picked.length===1?'':'s')+' to your TV!','ok');}else{btnSend.disabled=false;msg((d&&d.error)||'Failed to import.','err');}}).catch(function(){btnSend.disabled=false;msg('Connection lost. Check Wi-Fi.','err');});};"
             + "</script></body></html>";
     }
 
-    private void handleQrImageSearchClient(Socket client, ServerSocket expectedSocket, String expectedToken, String defaultAlbum, String defaultQuery) {
+    private void handleQrImageSearchClient(Socket client, ServerSocket expectedSocket, String expectedToken, String defaultAlbum, String defaultQuery, String defaultSourcesJs) {
         try {
             client.setSoTimeout(8000);
             InputStream rawIn = new BufferedInputStream(client.getInputStream());
@@ -2311,7 +2380,7 @@ public class TvSystemSettingsPlugin extends Plugin {
                     writeHttpResponse(out, 410, "Gone", "text/plain; charset=utf-8", "QR search session already completed.");
                     return;
                 }
-                writeHttpResponse(out, 200, "OK", "text/html; charset=utf-8", buildQrImageSearchHtml(expectedToken, defaultAlbum, defaultQuery));
+                writeHttpResponse(out, 200, "OK", "text/html; charset=utf-8", buildQrImageSearchHtml(expectedToken, defaultAlbum, defaultQuery, defaultSourcesJs));
                 return;
             }
 
@@ -2335,7 +2404,7 @@ public class TvSystemSettingsPlugin extends Plugin {
                 }
             }
 
-            if (contentLength <= 0 || contentLength > 131072) {
+            if (contentLength <= 0 || contentLength > 262144) {
                 writeHttpResponse(out, 400, "Bad Request", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Invalid payload size.\\"}");
                 return;
             }
@@ -2379,7 +2448,7 @@ public class TvSystemSettingsPlugin extends Plugin {
                     return;
                 }
                 JSArray cleanItems = new JSArray();
-                int limit = Math.min(rawItems.length(), 36);
+                int limit = Math.min(rawItems.length(), 96);
                 for (int i = 0; i < limit; i++) {
                     JSONObject item = rawItems.optJSONObject(i);
                     if (item == null) continue;
@@ -2420,6 +2489,19 @@ public class TvSystemSettingsPlugin extends Plugin {
                 }
                 eventData.put("mode", "query");
                 eventData.put("query", cleanQuery);
+                JSArray cleanSources = new JSArray();
+                JSONArray rawSources = obj.optJSONArray("sources");
+                if (rawSources != null) {
+                    for (int i = 0; i < rawSources.length(); i++) {
+                        String sn = sanitizeSearchSourceName(rawSources.optString(i, ""));
+                        if (sn != null) {
+                            cleanSources.put(sn);
+                        }
+                    }
+                }
+                if (cleanSources.length() > 0) {
+                    eventData.put("sources", cleanSources);
+                }
             }
 
             writeHttpResponse(out, 200, "OK", "application/json; charset=utf-8", "{\\"ok\\":true}");
@@ -2447,6 +2529,7 @@ public class TvSystemSettingsPlugin extends Plugin {
 
         final String cleanDefaultAlbum = sanitizeUploadMetaText(call.getString("defaultAlbum", ""), 48);
         final String cleanDefaultQuery = sanitizeUploadMetaText(call.getString("defaultQuery", ""), 100);
+        final String cleanDefaultSourcesJs = buildDefaultSourcesJsArray(call.getArray("defaultSources"));
 
         InetAddress lanAddr = resolveLocalLanIpv4();
         if (lanAddr == null) {
@@ -2466,7 +2549,7 @@ public class TvSystemSettingsPlugin extends Plugin {
                 while (!Thread.currentThread().isInterrupted() && !server.isClosed()) {
                     try {
                         final Socket client = server.accept();
-                        Thread handler = new Thread(() -> handleQrImageSearchClient(client, server, token, cleanDefaultAlbum, cleanDefaultQuery));
+                        Thread handler = new Thread(() -> handleQrImageSearchClient(client, server, token, cleanDefaultAlbum, cleanDefaultQuery, cleanDefaultSourcesJs));
                         handler.setDaemon(true);
                         handler.start();
                     } catch (SocketTimeoutException ignored) {
@@ -2500,6 +2583,26 @@ public class TvSystemSettingsPlugin extends Plugin {
     @PluginMethod
     public void stopQrImageSearchSession(PluginCall call) {
         stopQrPasteInternal();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void clearImageCache(PluginCall call) {
+        cleanupStaleQrUploads(10 * 60 * 1000L);
+        try {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                final WebView webView = getBridge().getWebView();
+                webView.post(() -> {
+                    try {
+                        webView.clearCache(true);
+                    } catch (Throwable ignored) {
+                        // Ignore cache clear failures
+                    }
+                });
+            }
+        } catch (Throwable ignored) {
+            // Ignore bridge lookup errors
+        }
         call.resolve();
     }
 }

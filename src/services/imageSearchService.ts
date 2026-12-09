@@ -15,6 +15,18 @@ export type SearchArchiveName =
   | 'Art Institute of Chicago'
   | 'Poly Haven';
 
+export const SEARCH_ARCHIVE_SOURCES: ReadonlyArray<{
+  id: SearchArchiveName;
+  label: string;
+}> = [
+  { id: 'Wikimedia Commons', label: 'Wikimedia Commons' },
+  { id: 'Openverse', label: 'Openverse' },
+  { id: 'Poly Haven', label: 'Poly Haven (CC0)' },
+  { id: 'NASA Archive', label: 'NASA Archive' },
+  { id: 'Cleveland Museum', label: 'Cleveland Museum' },
+  { id: 'Art Institute of Chicago', label: 'Art Institute of Chicago' },
+];
+
 export interface SearchImageResult {
   id: string;
   title: string;
@@ -143,13 +155,16 @@ function deriveWikimediaThumbWidth(thumbUrl: string, targetWidth: number): strin
   return thumbUrl.replace(/\/\d+px-([^/?#]+)(\?.*)?$/i, `/${targetWidth}px-$1`);
 }
 
-async function searchWikimediaCommons(query: string): Promise<SearchImageResult[]> {
+async function searchWikimediaCommons(query: string, page = 1): Promise<SearchImageResult[]> {
+  const limit = 28;
+  const offset = Math.max(0, page - 1) * limit;
   const params = new URLSearchParams({
     action: 'query',
     generator: 'search',
     gsrsearch: `${query} filetype:bitmap filew:>1279`,
     gsrnamespace: '6',
-    gsrlimit: '28',
+    gsrlimit: String(limit),
+    gsroffset: String(offset),
     prop: 'imageinfo',
     iiprop: 'url|size|mime|extmetadata',
     iiurlwidth: '1920',
@@ -262,11 +277,12 @@ async function searchWikimediaCommons(query: string): Promise<SearchImageResult[
   return out;
 }
 
-async function searchOpenverse(query: string): Promise<SearchImageResult[]> {
+async function searchOpenverse(query: string, page = 1): Promise<SearchImageResult[]> {
   const params = new URLSearchParams({
     q: query,
     size: 'large',
     license: 'cc0,pdm,by,by-sa',
+    page: String(Math.max(1, page)),
     page_size: '32',
     mature: 'false',
   });
@@ -337,11 +353,13 @@ async function searchOpenverse(query: string): Promise<SearchImageResult[]> {
   return out;
 }
 
-async function searchClevelandMuseum(query: string): Promise<SearchImageResult[]> {
+async function searchClevelandMuseum(query: string, page = 1): Promise<SearchImageResult[]> {
+  const limit = 32;
+  const skip = Math.max(0, page - 1) * limit;
   const res = (await fetchJsonWithTimeout(
     `https://openaccess-api.clevelandart.org/api/artworks/?has_image=1&cc0=1&q=${encodeURIComponent(
       query
-    )}&limit=32`
+    )}&skip=${skip}&limit=${limit}`
   )) as {
     data?: Array<{
       id: number | string;
@@ -413,9 +431,10 @@ async function searchClevelandMuseum(query: string): Promise<SearchImageResult[]
   return out;
 }
 
-async function searchArtInstituteChicago(query: string): Promise<SearchImageResult[]> {
+async function searchArtInstituteChicago(query: string, page = 1): Promise<SearchImageResult[]> {
   const params = new URLSearchParams({
     q: query,
+    page: String(Math.max(1, page)),
     limit: '28',
     fields: 'id,title,artist_display,image_id,thumbnail',
   });
@@ -476,11 +495,12 @@ async function searchArtInstituteChicago(query: string): Promise<SearchImageResu
   return out;
 }
 
-async function searchNasaImages(query: string): Promise<SearchImageResult[]> {
+async function searchNasaImages(query: string, page = 1): Promise<SearchImageResult[]> {
+  const safePage = Math.max(1, page);
   const data = (await fetchJsonWithTimeout(
     `https://images-api.nasa.gov/search?q=${encodeURIComponent(
       query
-    )}&media_type=image&page_size=20`
+    )}&media_type=image&page=${safePage}&page_size=14`
   )) as {
     collection?: {
       items?: Array<{
@@ -740,7 +760,7 @@ async function resolvePolyHavenVisuals(
   return out;
 }
 
-async function searchPolyHaven(query: string): Promise<SearchImageResult[]> {
+async function searchPolyHaven(query: string, page = 1): Promise<SearchImageResult[]> {
   const catalog = await getPolyHavenHdriCatalog();
   const tokens = query
     .toLowerCase()
@@ -780,7 +800,10 @@ async function searchPolyHaven(query: string): Promise<SearchImageResult[]> {
   }
 
   scored.sort((a, b) => b.score - a.score);
-  const top = scored.slice(0, 6);
+  const perPage = 6;
+  const startIdx = Math.max(0, page - 1) * perPage;
+  const top = scored.slice(startIdx, startIdx + perPage);
+  if (top.length === 0) return [];
   const batches = await Promise.all(top.map((item) => resolvePolyHavenVisuals(item.slug, item.meta)));
   return batches.flat().slice(0, 10);
 }
@@ -858,23 +881,41 @@ export async function fetchPolyHavenCatalogItems(
 }
 
 export async function searchWidescreenPublicImages(
-  rawQuery: string
+  rawQuery: string,
+  page = 1,
+  selectedSources?: SearchArchiveName[]
 ): Promise<SearchImagesResponse> {
   const query = sanitizeWallpaperText(rawQuery, 100);
   if (!query) {
     return { results: [], activeSources: [], failedSources: [] };
   }
+  const safePage = Math.max(1, Math.floor(page));
+  const allowedSet =
+    selectedSources !== undefined ? new Set<SearchArchiveName>(selectedSources) : null;
+  if (allowedSet && allowedSet.size === 0) {
+    return { results: [], activeSources: [], failedSources: [] };
+  }
 
-  const tasks: Array<{ name: SearchArchiveName; promise: Promise<SearchImageResult[]> }> = [
-    { name: 'Wikimedia Commons', promise: searchWikimediaCommons(query) },
-    { name: 'Openverse', promise: searchOpenverse(query) },
-    { name: 'Poly Haven', promise: searchPolyHaven(query) },
-    { name: 'NASA Archive', promise: searchNasaImages(query) },
-    { name: 'Cleveland Museum', promise: searchClevelandMuseum(query) },
-    { name: 'Art Institute of Chicago', promise: searchArtInstituteChicago(query) },
+  const allTasks: Array<{
+    name: SearchArchiveName;
+    run: () => Promise<SearchImageResult[]>;
+  }> = [
+    { name: 'Wikimedia Commons', run: () => searchWikimediaCommons(query, safePage) },
+    { name: 'Openverse', run: () => searchOpenverse(query, safePage) },
+    { name: 'Poly Haven', run: () => searchPolyHaven(query, safePage) },
+    { name: 'NASA Archive', run: () => searchNasaImages(query, safePage) },
+    { name: 'Cleveland Museum', run: () => searchClevelandMuseum(query, safePage) },
+    {
+      name: 'Art Institute of Chicago',
+      run: () => searchArtInstituteChicago(query, safePage),
+    },
   ];
 
-  const settled = await Promise.allSettled(tasks.map((t) => t.promise));
+  const tasks = allowedSet
+    ? allTasks.filter((t) => allowedSet.has(t.name))
+    : allTasks;
+
+  const settled = await Promise.allSettled(tasks.map((t) => t.run()));
   const activeSources: SearchArchiveName[] = [];
   const failedSources: SearchArchiveName[] = [];
   const buckets: SearchImageResult[][] = [];
