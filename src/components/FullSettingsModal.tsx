@@ -118,6 +118,128 @@ function compareSemver(a: string, b: string): number {
   return a3 - b3;
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function formatReleaseDisplayTitle(title: string, tagName: string): string | null {
+  let cleaned = title.trim();
+  if (!cleaned) return null;
+
+  const escapedTag = escapeRegExp(tagName.trim());
+  const bareVer = escapeRegExp(tagName.trim().replace(/^v/i, ''));
+
+  // Strip redundant app name + tag prefix when already shown in the status header above
+  if (escapedTag) {
+    cleaned = cleaned.replace(
+      new RegExp(
+        `^(?:Ambient TV Launcher\\s+)?(?:${escapedTag}|v?${bareVer})(?:\\s*[—–:\\-]\\s*|\\s*$)`,
+        'i'
+      ),
+      ''
+    );
+  }
+  cleaned = cleaned.replace(/^Ambient TV Launcher(?:\s*[—–:\-]\s*|\s*$)/i, '').trim();
+
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+function renderInlineReleaseMarkdown(text: string): React.ReactNode[] {
+  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-white/95">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="rounded bg-white/10 px-1 py-0.5 font-mono text-[11px] text-white/90"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+function renderFormattedReleaseNotes(notes: string): React.ReactNode {
+  const lines = notes.replace(/\r\n/g, '\n').split('\n');
+  const nodes: React.ReactNode[] = [];
+
+  lines.forEach((rawLine, idx) => {
+    const trimmed = rawLine.trim();
+    if (!trimmed) return;
+
+    if (/^([-*_]){3,}$/.test(trimmed)) {
+      nodes.push(
+        <div key={`hr-${idx}`} className="my-2 border-t border-white/10" />
+      );
+      return;
+    }
+
+    const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+    if (headingMatch) {
+      nodes.push(
+        <div
+          key={`h-${idx}`}
+          className="pt-1 text-[11px] font-semibold tracking-wide text-white/85 uppercase"
+        >
+          {renderInlineReleaseMarkdown(headingMatch[1].trim())}
+        </div>
+      );
+      return;
+    }
+
+    const bulletMatch = rawLine.match(/^(\s*)[-*•+]\s+(.+)$/);
+    if (bulletMatch) {
+      const isNested = bulletMatch[1].length >= 2;
+      nodes.push(
+        <div
+          key={`li-${idx}`}
+          className={`flex items-start gap-2 text-xs leading-relaxed text-white/75 ${
+            isNested ? 'pl-3' : ''
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-white/45"
+          />
+          <span className="min-w-0 flex-1">
+            {renderInlineReleaseMarkdown(bulletMatch[2].trim())}
+          </span>
+        </div>
+      );
+      return;
+    }
+
+    const italicMetaMatch = trimmed.match(/^(?:_(.+)_|\*([^*]+)\*)$/);
+    if (italicMetaMatch) {
+      const inner = (italicMetaMatch[1] || italicMetaMatch[2] || '').trim();
+      nodes.push(
+        <p key={`meta-${idx}`} className="text-[11px] leading-relaxed text-white/50">
+          {renderInlineReleaseMarkdown(inner)}
+        </p>
+      );
+      return;
+    }
+
+    nodes.push(
+      <p key={`p-${idx}`} className="text-xs leading-relaxed text-white/75">
+        {renderInlineReleaseMarkdown(trimmed)}
+      </p>
+    );
+  });
+
+  if (nodes.length === 0) return null;
+  return <div className="mt-2 space-y-1.5">{nodes}</div>;
+}
+
 const ANIMATION_QUALITY_STEPS: ReadonlyArray<AnimationQuality> = [
   'basic',
   'smooth',
@@ -1446,11 +1568,19 @@ export const FullSettingsModal = forwardRef<
                     )}
                   </div>
 
-                  {latestRelease.notes && (
-                    <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-white/70">
-                      {latestRelease.notes}
-                    </p>
-                  )}
+                  {(() => {
+                    const displayTitle = formatReleaseDisplayTitle(
+                      latestRelease.title,
+                      latestRelease.tagName
+                    );
+                    return displayTitle ? (
+                      <div className="mt-2 text-sm font-semibold leading-snug text-white">
+                        {displayTitle}
+                      </div>
+                    ) : null;
+                  })()}
+
+                  {latestRelease.notes && renderFormattedReleaseNotes(latestRelease.notes)}
 
                   {isNativeAndroid &&
                     (installStage === 'downloading' || installStage === 'verifying') && (

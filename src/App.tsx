@@ -71,6 +71,7 @@ import {
   openAndroidInputSettings,
   openAndroidSystemSettings,
   openAndroidWifiSettings,
+  QrManageApplyPayload,
   requestNativeBluetoothPermission,
   requestNativeWifiPermission,
   switchNativeTvInput,
@@ -711,6 +712,215 @@ export default function App() {
       });
     },
     [allWallpapers]
+  );
+
+  const curatedWallpapersRef = useRef(curatedWallpapers);
+  curatedWallpapersRef.current = curatedWallpapers;
+  const visibleCuratedRef = useRef(visibleCuratedWallpapers);
+  visibleCuratedRef.current = visibleCuratedWallpapers;
+  const localWallpapersRef = useRef(localWallpapers);
+  localWallpapersRef.current = localWallpapers;
+  const customUrlWallpapersRef = useRef(customUrlWallpapers);
+  customUrlWallpapersRef.current = customUrlWallpapers;
+
+  const handleApplyPhoneManageBatch = useCallback(
+    async (payload: QrManageApplyPayload) => {
+      const deleteSet = new Set(payload.deleteIds ?? []);
+      const keepSet = new Set(
+        (payload.keepIds ?? []).filter((id) => !deleteSet.has(id))
+      );
+      const unkeepSet = new Set(payload.unkeepIds ?? []);
+      const editMap = new Map(
+        (payload.edits ?? [])
+          .filter((e) => e && e.id && !deleteSet.has(e.id))
+          .map((e) => [e.id, e] as const)
+      );
+
+      const curVisibleCurated = visibleCuratedRef.current;
+      const curAllCurated = curatedWallpapersRef.current;
+      const curLocal = localWallpapersRef.current;
+      const curCustom = customUrlWallpapersRef.current;
+
+      const localDeleteIds = curLocal
+        .filter((w) => deleteSet.has(w.id))
+        .map((w) => w.id);
+      const customDeleteIds = new Set(
+        curCustom.filter((w) => deleteSet.has(w.id)).map((w) => w.id)
+      );
+      const curatedToDelete = curAllCurated.filter((w) => deleteSet.has(w.id));
+      const builtinDeleteIds = curatedToDelete
+        .filter((w) => isBuiltinCuratedWallpaperId(w.id))
+        .map((w) => w.id);
+      const remoteDeleteItems = curatedToDelete.filter(
+        (w) => !isBuiltinCuratedWallpaperId(w.id)
+      );
+
+      if (localDeleteIds.length > 0) {
+        await Promise.all(localDeleteIds.map((id) => removeLocalAlbumPhoto(id)));
+      }
+
+      const cropUrlsToCheck = curCustom
+        .filter((w) => customDeleteIds.has(w.id) && w.imageUrl.startsWith('ph-crop://'))
+        .map((w) => w.imageUrl);
+
+      const nextCustomWallpapers = curCustom
+        .filter((w) => !customDeleteIds.has(w.id))
+        .map((w) => {
+          const ed = editMap.get(w.id);
+          if (!ed) return w;
+          const nextTitle = ed.hasTitle
+            ? sanitizeWallpaperText(ed.title, 80) || 'Custom Backdrop'
+            : w.title;
+          const nextCreator = ed.hasCreator
+            ? sanitizeWallpaperText(ed.creator, 64) || 'Web Image'
+            : w.creator;
+          const nextAlbum = ed.hasAlbum ? normalizeAlbumName(ed.album) : w.album;
+          const updated: WallpaperItem = {
+            ...w,
+            title: nextTitle,
+            creator: nextCreator,
+          };
+          if (nextAlbum) {
+            updated.album = nextAlbum;
+          } else {
+            delete updated.album;
+          }
+          return updated;
+        });
+
+      const nextLocalWallpapers = curLocal
+        .filter((w) => !deleteSet.has(w.id))
+        .map((w) => {
+          const ed = editMap.get(w.id);
+          if (!ed) return w;
+          const nextTitle = ed.hasTitle
+            ? sanitizeWallpaperText(ed.title, 80) || 'Local Album Photo'
+            : w.title;
+          const nextCreator = ed.hasCreator
+            ? sanitizeWallpaperText(ed.creator, 64) || 'Device Album'
+            : w.creator;
+          const nextAlbum = ed.hasAlbum ? normalizeAlbumName(ed.album) : w.album;
+          if (ed.hasTitle || ed.hasCreator || ed.hasAlbum) {
+            void updateLocalAlbumMetadata(w.id, nextTitle, nextCreator, nextAlbum);
+          }
+          const updated: WallpaperItem = {
+            ...w,
+            title: nextTitle,
+            creator: nextCreator,
+          };
+          if (nextAlbum) {
+            updated.album = nextAlbum;
+          } else {
+            delete updated.album;
+          }
+          return updated;
+        });
+
+      let nextCuratedWallpapers = curAllCurated;
+      if (remoteDeleteItems.length > 0) {
+        nextCuratedWallpapers = purgeRemoteCatalogItems(remoteDeleteItems);
+        setCuratedWallpapers(nextCuratedWallpapers);
+        setPurgedRemoteItems(getPurgedRemoteCatalogItems());
+      }
+
+      if (cropUrlsToCheck.length > 0) {
+        for (const refUrl of new Set(cropUrlsToCheck)) {
+          const stillReferenced =
+            nextCuratedWallpapers.some((w) => w.imageUrl === refUrl) ||
+            nextCustomWallpapers.some((w) => w.imageUrl === refUrl);
+          if (!stillReferenced) {
+            void deletePolyHavenCrop(refUrl);
+          }
+        }
+      }
+
+      if (localDeleteIds.length > 0 || editMap.size > 0) {
+        setLocalWallpapers(nextLocalWallpapers);
+      }
+      if (customDeleteIds.size > 0 || editMap.size > 0) {
+        setCustomUrlWallpapers(nextCustomWallpapers);
+      }
+
+      const newlyAssignedAlbumKeys: string[] = [];
+      for (const ed of editMap.values()) {
+        if (ed.hasAlbum && ed.album) {
+          const ak = getAlbumPoolKey(ed.album);
+          if (ak) newlyAssignedAlbumKeys.push(ak);
+        }
+      }
+
+      setSettings((s) => {
+        const nextLocked = s.lockedWallpaperIds.filter(
+          (id) => !deleteSet.has(id) && !unkeepSet.has(id)
+        );
+        const lockedSeen = new Set(nextLocked);
+        for (const kid of keepSet) {
+          if (!lockedSeen.has(kid)) {
+            nextLocked.push(kid);
+            lockedSeen.add(kid);
+          }
+        }
+
+        const builtinSet = new Set(builtinDeleteIds);
+        const nextHidden =
+          builtinDeleteIds.length > 0
+            ? Array.from(new Set([...s.hiddenWallpaperIds, ...builtinDeleteIds]))
+            : s.hiddenWallpaperIds;
+        const nextDismissed =
+          builtinDeleteIds.length > 0
+            ? (s.dismissedRestoreIds ?? []).filter((id) => !builtinSet.has(id))
+            : s.dismissedRestoreIds;
+
+        const nextWeatherMap = { ...s.wallpaperWeatherTags };
+        for (const id of localDeleteIds) {
+          delete nextWeatherMap[id];
+        }
+        for (const id of customDeleteIds) {
+          delete nextWeatherMap[id];
+        }
+        for (const [id, ed] of editMap.entries()) {
+          if (ed.hasWeatherTags && Array.isArray(ed.weatherTags)) {
+            const cleanTags = ed.weatherTags.filter((t) => t !== 'none');
+            nextWeatherMap[id] = cleanTags.length > 0 ? cleanTags : ['none'];
+          }
+        }
+
+        const nextCustomAlbumPools = { ...s.customAlbumPools };
+        for (const ak of newlyAssignedAlbumKeys) {
+          if (nextCustomAlbumPools[ak] === undefined) {
+            nextCustomAlbumPools[ak] = true;
+          }
+        }
+
+        return {
+          ...s,
+          lockedWallpaperIds: nextLocked,
+          hiddenWallpaperIds: nextHidden,
+          dismissedRestoreIds: nextDismissed,
+          wallpaperWeatherTags: nextWeatherMap,
+          customAlbumPools: nextCustomAlbumPools,
+        };
+      });
+
+      if (deleteSet.has(activeWallpaperId)) {
+        const remainingCurated = curVisibleCurated.filter(
+          (w) => !deleteSet.has(w.id)
+        );
+        const remaining = [
+          ...remainingCurated,
+          ...nextLocalWallpapers,
+          ...nextCustomWallpapers,
+        ];
+        if (remaining[0]) {
+          setActiveWallpaperId(remaining[0].id);
+        }
+      }
+
+      if (deleteSet.size > 0) {
+        void clearDeviceImageCaches();
+      }
+    },
+    [activeWallpaperId]
   );
 
   const refreshNativeApps = useCallback(async () => {
@@ -3290,6 +3500,7 @@ export default function App() {
               );
             }
           }}
+          onApplyPhoneManageBatch={handleApplyPhoneManageBatch}
           onClose={() => setModal(null)}
         />
       )}

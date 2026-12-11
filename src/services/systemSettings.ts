@@ -1,7 +1,10 @@
 import { Capacitor, PluginListenerHandle, registerPlugin } from '@capacitor/core';
 import {
+  AlbumBrowseFilter,
   BluetoothDevice,
+  CuratedCategory,
   TvInputDevice,
+  WallpaperSourceMode,
   WeatherTag,
   WifiNetworkInfo,
   WifiSecurityType,
@@ -107,6 +110,23 @@ interface TvSystemSettingsPlugin {
     port: number;
   }>;
   stopQrImageSearchSession(): Promise<void>;
+  startQrManageLibrarySession(options: {
+    snapshotJson: string;
+  }): Promise<{
+    url: string;
+    token: string;
+    ip: string;
+    port: number;
+  }>;
+  updateQrManageLibrarySession(options: {
+    snapshotJson: string;
+    ackBatchSeq?: number;
+  }): Promise<void>;
+  saveQrManageThumbnail(options: {
+    thumbKey: string;
+    dataBase64: string;
+  }): Promise<void>;
+  stopQrManageLibrarySession(): Promise<void>;
   clearImageCache(): Promise<void>;
   addListener(
     eventName: 'qrPasteReceived',
@@ -119,6 +139,10 @@ interface TvSystemSettingsPlugin {
   addListener(
     eventName: 'qrImageSearchReceived',
     listenerFunc: (event: QrImageSearchReceivedPayload) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'qrLibraryManageApplied',
+    listenerFunc: (event: QrManageApplyPayload) => void
   ): Promise<PluginListenerHandle>;
 }
 
@@ -155,6 +179,54 @@ export interface QrImageSearchReceivedPayload {
   weatherTags?: WeatherTag[];
   sources?: string[];
   items?: QrImageSearchPickedItem[];
+}
+
+export interface QrManageLibrarySnapshotItem {
+  id: string;
+  title: string;
+  creator: string;
+  sourceType: WallpaperSourceMode;
+  category?: CuratedCategory;
+  categoryLabel: string;
+  album?: string;
+  weatherTags: WeatherTag[];
+  locked: boolean;
+  isActive: boolean;
+  editableMeta: boolean;
+  previewUrl: string;
+  thumbKey?: string;
+}
+
+export interface QrManageLibrarySnapshot {
+  version: number;
+  ackBatchSeq: number;
+  initialCategoryFilter: AlbumBrowseFilter;
+  initialWeatherFilter: WeatherTag | 'all' | 'matches-now';
+  activeWeatherTag?: WeatherTag;
+  namedAlbums: Array<{ key: string; label: string; count: number }>;
+  categoryOptions: Array<{ value: string; label: string; count: number }>;
+  items: QrManageLibrarySnapshotItem[];
+}
+
+export interface QrManageEditEntry {
+  id: string;
+  hasTitle?: boolean;
+  title?: string;
+  hasCreator?: boolean;
+  creator?: string;
+  hasAlbum?: boolean;
+  album?: string;
+  hasWeatherTags?: boolean;
+  weatherTags?: WeatherTag[];
+}
+
+export interface QrManageApplyPayload {
+  token: string;
+  batchSeq: number;
+  keepIds: string[];
+  unkeepIds: string[];
+  deleteIds: string[];
+  edits: QrManageEditEntry[];
 }
 
 export interface SystemSettingsLaunchResult {
@@ -641,5 +713,65 @@ export async function addAndroidQrImageSearchListener(
   }
 }
 
+export async function startAndroidQrManageLibrarySession(
+  snapshot: QrManageLibrarySnapshot
+): Promise<QrPasteSessionInfo> {
+  if (!Capacitor.isNativePlatform()) {
+    throw new Error('Manage Library by Phone runs on the Android TV device.');
+  }
+  return await TvSystemSettings.startQrManageLibrarySession({
+    snapshotJson: JSON.stringify(snapshot),
+  });
+}
 
+export async function updateAndroidQrManageLibrarySession(
+  snapshot: QrManageLibrarySnapshot,
+  ackBatchSeq?: number
+): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await TvSystemSettings.updateQrManageLibrarySession({
+      snapshotJson: JSON.stringify(snapshot),
+      ...(typeof ackBatchSeq === 'number' ? { ackBatchSeq } : {}),
+    });
+  } catch {
+    // Ignore update errors when session is closing
+  }
+}
 
+export async function saveAndroidQrManageThumbnail(
+  thumbKey: string,
+  dataBase64: string
+): Promise<void> {
+  if (!Capacitor.isNativePlatform() || !thumbKey || !dataBase64) return;
+  try {
+    await TvSystemSettings.saveQrManageThumbnail({ thumbKey, dataBase64 });
+  } catch {
+    // Ignore thumbnail cache errors
+  }
+}
+
+export async function stopAndroidQrManageLibrarySession(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await TvSystemSettings.stopQrManageLibrarySession();
+  } catch {
+    // Ignore teardown errors
+  }
+}
+
+export async function addAndroidQrManageLibraryListener(
+  onApply: (payload: QrManageApplyPayload) => void
+): Promise<() => void> {
+  if (!Capacitor.isNativePlatform()) {
+    return () => {};
+  }
+  try {
+    const handle = await TvSystemSettings.addListener('qrLibraryManageApplied', onApply);
+    return () => {
+      void handle.remove();
+    };
+  } catch {
+    return () => {};
+  }
+}

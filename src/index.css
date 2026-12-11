@@ -248,3 +248,29 @@ input[data-tv-text-editing="true"] {
   }
 }
 
+/* Reduce text size inside all menus/dialogs/drawers by 10% for large TV screens */
+[role="dialog"] {
+  font-size: 0.9rem;
+  --text-xs: 0.675rem;
+  --text-sm: 0.7875rem;
+  --text-base: 0.9rem;
+  --text-lg: 1.0125rem;
+  --text-xl: 1.125rem;
+  --text-2xl: 1.35rem;
+  --text-3xl: 1.6875rem;
+  --text-4xl: 2.025rem;
+}
+
+[role="dialog"] .text-\[10px\] {
+  font-size: 9px;
+}
+
+[role="dialog"] .text-\[11px\]:not(.sm\:text-xs) {
+  font-size: 9.9px;
+}
+
+@media (max-width: 639.98px) {
+  [role="dialog"] .text-\[11px\].sm\:text-xs {
+    font-size: 9.9px;
+  }
+}
