@@ -4641,9 +4641,16 @@ public class MainActivity extends BridgeActivity {
             || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER;
     }
 
+    private boolean isHomeKeyCode(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_HOME;
+    }
+
     private boolean isSettingsKeyCode(int keyCode) {
         return keyCode == KeyEvent.KEYCODE_SETTINGS
-            || keyCode == KeyEvent.KEYCODE_MENU;
+            || keyCode == KeyEvent.KEYCODE_MENU
+            || keyCode == KeyEvent.KEYCODE_TV_CONTENTS_MENU
+            || keyCode == KeyEvent.KEYCODE_TV_MEDIA_CONTEXT_MENU
+            || keyCode == KeyEvent.KEYCODE_BOOKMARK;
     }
 
     private String mapDpadDirection(int keyCode) {
@@ -5269,11 +5276,27 @@ public class MainActivity extends BridgeActivity {
         } catch (Throwable ignored) {
             // Keep Home alive on re-entry
         }
+        if (intent != null) {
+            setIntent(intent);
+        }
         applyImmersiveFullscreenMode();
         if (nativeFallbackView != null && primaryFallbackBtn != null) {
             primaryFallbackBtn.requestFocus();
         } else {
             ensureWebViewFocus();
+            boolean isHomeIntent = intent == null
+                || intent.hasCategory(Intent.CATEGORY_HOME)
+                || intent.hasCategory("android.intent.category.LEANBACK_HOME")
+                || Intent.ACTION_MAIN.equals(intent.getAction());
+            if (isHomeIntent && splashOverlay == null && getBridge() != null && getBridge().getWebView() != null) {
+                final WebView wv = getBridge().getWebView();
+                wv.post(() ->
+                    wv.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('tv-hardware-home'));",
+                        null
+                    )
+                );
+            }
         }
     }
 
@@ -5288,6 +5311,19 @@ public class MainActivity extends BridgeActivity {
         final WebView wv = getBridge() != null ? getBridge().getWebView() : null;
         if (wv != null && !wv.hasFocus()) {
             wv.requestFocus();
+        }
+        if (isHomeKeyCode(event.getKeyCode())) {
+            int action = event.getAction();
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0 && wv != null) {
+                Log.d(LOG_TAG, "Hardware Home key pressed (keyCode=" + event.getKeyCode() + "); returning to Home.");
+                wv.post(() ->
+                    wv.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('tv-hardware-home'));",
+                        null
+                    )
+                );
+            }
+            return true;
         }
         if (isSettingsKeyCode(event.getKeyCode())) {
             int action = event.getAction();

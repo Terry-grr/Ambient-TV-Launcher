@@ -1529,6 +1529,10 @@ export default function App() {
     preAmbientWallpaperIdRef.current = null;
     setScreen('default');
   }, [allWallpapers, settings.pinnedWallpaperId]);
+  const exitAmbientModeRef = useRef(exitAmbientMode);
+  exitAmbientModeRef.current = exitAmbientMode;
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
 
   // Home inactivity timer for Auto-Start Ambient Mode (main screen only, no active modal)
   const resetInactivityTimerRef = useRef<() => void>(() => {});
@@ -1603,6 +1607,7 @@ export default function App() {
     window.addEventListener('focus', onUserActivity);
     window.addEventListener('tv-hardware-dpad', onUserActivity);
     window.addEventListener('tv-hardware-back', onUserActivity);
+    window.addEventListener('tv-hardware-home', onUserActivity);
     window.addEventListener('tv-hardware-settings', onUserActivity);
     window.addEventListener('tv-hardware-ok-longpress', onUserActivity);
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -1618,6 +1623,7 @@ export default function App() {
       window.removeEventListener('focus', onUserActivity);
       window.removeEventListener('tv-hardware-dpad', onUserActivity);
       window.removeEventListener('tv-hardware-back', onUserActivity);
+      window.removeEventListener('tv-hardware-home', onUserActivity);
       window.removeEventListener('tv-hardware-settings', onUserActivity);
       window.removeEventListener('tv-hardware-ok-longpress', onUserActivity);
       document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -2476,6 +2482,23 @@ export default function App() {
   dispatchDirectionRef.current = dispatchDirectionDebounced;
   const handleBackRef = useRef(handleBack);
   handleBackRef.current = handleBack;
+  const handleGoHome = useCallback(() => {
+    setTouchRemoteSuppressed(true);
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (isTextInputElement(activeEl) && isActivelyEditingTextElement(activeEl)) {
+      armTextInputBorderOnly(activeEl);
+      activeEl.blur();
+    }
+    setModal(null);
+    setMovingAppId(null);
+    if (screenRef.current === 'ambient') {
+      exitAmbientModeRef.current();
+    } else {
+      setScreen('default');
+    }
+  }, []);
+  const handleGoHomeRef = useRef(handleGoHome);
+  handleGoHomeRef.current = handleGoHome;
   const handleRemoteSettings = useCallback(() => {
     setTouchRemoteSuppressed(true);
     const activeEl = document.activeElement as HTMLElement | null;
@@ -2485,6 +2508,9 @@ export default function App() {
     }
     if (movingAppId) {
       setMovingAppId(null);
+    }
+    if (screenRef.current === 'ambient') {
+      exitAmbientModeRef.current();
     }
     setModal((prev) =>
       prev?.type === 'full-settings' ? null : { type: 'full-settings', tab: 'display' }
@@ -2604,7 +2630,26 @@ export default function App() {
         return;
       }
 
-      if (e.key === 'Settings' || e.code === 'Settings') {
+      if (
+        !isActivelyEditingTextInput &&
+        (e.key === 'Home' || e.code === 'Home' || e.keyCode === 3)
+      ) {
+        e.preventDefault();
+        if (e.repeat) return;
+        handleGoHomeRef.current();
+        return;
+      }
+
+      if (
+        e.key === 'Settings' ||
+        e.code === 'Settings' ||
+        e.keyCode === 176 ||
+        (!isActivelyEditingTextInput &&
+          (e.key === 'ContextMenu' ||
+            e.code === 'ContextMenu' ||
+            e.key === 'Menu' ||
+            e.keyCode === 82))
+      ) {
         e.preventDefault();
         if (e.repeat) return;
         handleRemoteSettingsRef.current();
@@ -2765,6 +2810,10 @@ export default function App() {
       handleBackRef.current();
     };
 
+    const onHardwareHome = () => {
+      handleGoHomeRef.current();
+    };
+
     const onHardwareSettings = () => {
       handleRemoteSettingsRef.current();
     };
@@ -2825,6 +2874,7 @@ export default function App() {
     window.addEventListener('click', onCaptureClick, true);
     window.addEventListener('pointerup', onCapturePointerUp, true);
     window.addEventListener('tv-hardware-back', onHardwareBack);
+    window.addEventListener('tv-hardware-home', onHardwareHome);
     window.addEventListener('tv-hardware-settings', onHardwareSettings);
     window.addEventListener('tv-hardware-dpad', onHardwareDpad);
     window.addEventListener('tv-hardware-ok-longpress', onHardwareOkLongPress);
@@ -2837,6 +2887,7 @@ export default function App() {
       window.removeEventListener('click', onCaptureClick, true);
       window.removeEventListener('pointerup', onCapturePointerUp, true);
       window.removeEventListener('tv-hardware-back', onHardwareBack);
+      window.removeEventListener('tv-hardware-home', onHardwareHome);
       window.removeEventListener('tv-hardware-settings', onHardwareSettings);
       window.removeEventListener('tv-hardware-dpad', onHardwareDpad);
       window.removeEventListener('tv-hardware-ok-longpress', onHardwareOkLongPress);
@@ -3203,11 +3254,7 @@ export default function App() {
         onOkTap={handleOkTap}
         onOkLongPress={handleOkLongPress}
         onBack={handleBack}
-        onHome={() => {
-          setModal(null);
-          setMovingAppId(null);
-          setScreen('default');
-        }}
+        onHome={handleGoHome}
         onHide={() => setSettings((s) => ({ ...s, showTouchRemote: false }))}
       />
 
