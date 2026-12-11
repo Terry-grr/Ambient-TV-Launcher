@@ -87,6 +87,10 @@ interface AlbumPickerModalProps {
   customUrlWallpapers: WallpaperItem[];
   activeWallpaperId: string;
   slideshowIntervalSec: number;
+  autoStartAmbientMode: boolean;
+  ambientInactivitySec: number;
+  ambientSlideshowIntervalSec: number;
+  ambientUiHideSec: number;
   slideshowPools: Record<SlideshowPoolKey, boolean>;
   customAlbumPools: Record<string, boolean>;
   syncBackgroundToWeather: boolean;
@@ -128,6 +132,10 @@ interface AlbumPickerModalProps {
   ) => void;
   onRemoveCustomUrl: (id: string) => void;
   onChangeSlideshowInterval: (sec: number) => void;
+  onToggleAutoStartAmbient: () => void;
+  onChangeAmbientInactivity: (sec: number) => void;
+  onChangeAmbientSlideshowInterval: (sec: number) => void;
+  onChangeAmbientUiHide: (sec: number) => void;
   onUpdateWallpaperMeta: (
     wallpaperId: string,
     title: string,
@@ -136,6 +144,29 @@ interface AlbumPickerModalProps {
   ) => void;
   onApplyPhoneManageBatch: (payload: QrManageApplyPayload) => Promise<void>;
   onClose: () => void;
+}
+
+function splitDurationDraft(
+  totalSec: number,
+  preferMinutes: boolean
+): { value: string; unit: 'sec' | 'min' } {
+  const safe = Math.max(1, Math.round(totalSec));
+  if ((preferMinutes && safe >= 60) || (safe >= 60 && safe % 60 === 0)) {
+    const mins = safe / 60;
+    return {
+      value: Number.isInteger(mins) ? String(mins) : mins.toFixed(1),
+      unit: 'min',
+    };
+  }
+  return { value: String(safe), unit: 'sec' };
+}
+
+function formatDurationSummary(totalSec: number): string {
+  const safe = Math.max(1, Math.round(totalSec));
+  if (safe < 60) return `${safe}s`;
+  const mins = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return rem === 0 ? `${mins}m` : `${mins}m ${rem}s`;
 }
 
 type AlbumSectionTab = 'images' | 'slideshow' | 'sources' | 'search';
@@ -151,6 +182,10 @@ export const AlbumPickerModal = forwardRef<
       customUrlWallpapers,
       activeWallpaperId,
       slideshowIntervalSec,
+      autoStartAmbientMode,
+      ambientInactivitySec,
+      ambientSlideshowIntervalSec,
+      ambientUiHideSec,
       slideshowPools,
       customAlbumPools,
       syncBackgroundToWeather,
@@ -182,6 +217,10 @@ export const AlbumPickerModal = forwardRef<
       onAddCustomUrlBatch,
       onRemoveCustomUrl,
       onChangeSlideshowInterval,
+      onToggleAutoStartAmbient,
+      onChangeAmbientInactivity,
+      onChangeAmbientSlideshowInterval,
+      onChangeAmbientUiHide,
       onUpdateWallpaperMeta,
       onApplyPhoneManageBatch,
       onClose,
@@ -259,6 +298,31 @@ export const AlbumPickerModal = forwardRef<
     const [urlAlbumInput, setUrlAlbumInput] = useState('');
     const [urlError, setUrlError] = useState<string | null>(null);
     const [urlPasteNotice, setUrlPasteNotice] = useState<string | null>(null);
+    const [inactivityDraftValue, setInactivityDraftValue] = useState<string>(() =>
+      splitDurationDraft(ambientInactivitySec, true).value
+    );
+    const [inactivityDraftUnit, setInactivityDraftUnit] = useState<'sec' | 'min'>(() =>
+      splitDurationDraft(ambientInactivitySec, true).unit
+    );
+    const [uiHideDraftValue, setUiHideDraftValue] = useState<string>(() =>
+      splitDurationDraft(ambientUiHideSec, false).value
+    );
+    const [uiHideDraftUnit, setUiHideDraftUnit] = useState<'sec' | 'min'>(() =>
+      splitDurationDraft(ambientUiHideSec, false).unit
+    );
+    const [ambientDurationError, setAmbientDurationError] = useState<string | null>(null);
+
+    useEffect(() => {
+      const next = splitDurationDraft(ambientInactivitySec, true);
+      setInactivityDraftValue(next.value);
+      setInactivityDraftUnit(next.unit);
+    }, [ambientInactivitySec]);
+
+    useEffect(() => {
+      const next = splitDurationDraft(ambientUiHideSec, false);
+      setUiHideDraftValue(next.value);
+      setUiHideDraftUnit(next.unit);
+    }, [ambientUiHideSec]);
     const [showUrlQrModal, setShowUrlQrModal] = useState(false);
     const [showPhotoQrModal, setShowPhotoQrModal] = useState(false);
     const [showSearchQrModal, setShowSearchQrModal] = useState(false);
@@ -970,7 +1034,43 @@ export const AlbumPickerModal = forwardRef<
         'ap-interval-120',
         'ap-interval-180',
         'ap-interval-240',
-        'ap-interval--1',
+      ]);
+      rows.push(['ap-ambient-autostart']);
+      rows.push([
+        'ap-ambient-rate-0',
+        'ap-ambient-rate-10',
+        'ap-ambient-rate-15',
+        'ap-ambient-rate-20',
+        'ap-ambient-rate-30',
+        'ap-ambient-rate-45',
+        'ap-ambient-rate-60',
+        'ap-ambient-rate-90',
+      ]);
+      rows.push([
+        'ap-ambient-idle-15',
+        'ap-ambient-idle-30',
+        'ap-ambient-idle-60',
+        'ap-ambient-idle-120',
+        'ap-ambient-idle-300',
+        'ap-ambient-idle-600',
+        'ap-ambient-idle-900',
+      ]);
+      rows.push([
+        'ap-ambient-idle-input',
+        'ap-ambient-idle-unit',
+        'ap-ambient-idle-apply',
+      ]);
+      rows.push([
+        'ap-ambient-ui-3',
+        'ap-ambient-ui-5',
+        'ap-ambient-ui-10',
+        'ap-ambient-ui-15',
+        'ap-ambient-ui-30',
+      ]);
+      rows.push([
+        'ap-ambient-ui-input',
+        'ap-ambient-ui-unit',
+        'ap-ambient-ui-apply',
       ]);
       rows.push(['ap-pools-select-all']);
       const poolKeys = Object.keys(SLIDESHOW_POOL_LABELS) as SlideshowPoolKey[];
@@ -2006,18 +2106,16 @@ export const AlbumPickerModal = forwardRef<
                 </button>
               </div>
 
-              {/* Slideshow Auto-Advance */}
+              {/* Main Page Background Auto-Advance */}
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/12 bg-white/[0.04] p-4">
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-medium text-white/90 sm:text-sm">
-                    Slideshow Auto-Advance
+                    Main Page Background Auto-Advance
                   </div>
                   <p className="mt-0.5 text-xs text-white/55">
-                    {slideshowIntervalSec < 0
-                      ? 'Indefinite · Only changes when you press Next/Previous or pick another image'
-                      : slideshowIntervalSec === 0
-                      ? 'Off · Auto-advance paused until a time is chosen'
-                      : `Advances automatically every ${slideshowIntervalSec}s`}
+                    {slideshowIntervalSec <= 0
+                      ? 'Off · Current background stays pinned on Home (Ambient Mode restores it on exit)'
+                      : `Advances automatically on Home every ${slideshowIntervalSec}s`}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -2029,9 +2127,12 @@ export const AlbumPickerModal = forwardRef<
                     { sec: 120, label: '120s' },
                     { sec: 180, label: '180s' },
                     { sec: 240, label: '240s' },
-                    { sec: -1, label: 'Indefinite' },
                   ].map((opt) => {
                     const controlId = `ap-interval-${opt.sec}`;
+                    const selected =
+                      opt.sec === 0
+                        ? slideshowIntervalSec <= 0
+                        : slideshowIntervalSec === opt.sec;
                     return (
                       <button
                         ref={setControlRef(controlId)}
@@ -2043,8 +2144,8 @@ export const AlbumPickerModal = forwardRef<
                           setFocus(controlId);
                           onChangeSlideshowInterval(opt.sec);
                         }}
-                        className={`min-h-[38px] whitespace-nowrap rounded-xl px-3 text-xs font-medium transition-colors ${
-                          slideshowIntervalSec === opt.sec
+                        className={`min-h-[38px] whitespace-nowrap rounded-xl px-3 text-xs font-medium tabular-nums transition-colors ${
+                          selected
                             ? 'bg-white font-semibold text-[#07080A]'
                             : 'border border-white/15 bg-white/5 text-white/75 hover:bg-white/12'
                         }`}
@@ -2054,6 +2155,371 @@ export const AlbumPickerModal = forwardRef<
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Ambient Mode Screen Saver */}
+              <div className="space-y-3.5 rounded-2xl border border-white/12 bg-white/[0.04] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold text-white sm:text-sm">
+                      Ambient Mode Screen Saver
+                    </div>
+                    <p className="mt-0.5 text-xs text-white/60 tabular-nums">
+                      {autoStartAmbientMode
+                        ? `Auto-starts after ${formatDurationSummary(ambientInactivitySec)} idle on Home · ${
+                            ambientSlideshowIntervalSec <= 0
+                              ? 'Slide rotation off'
+                              : `Slides every ${ambientSlideshowIntervalSec}s`
+                          } · UI hides after ${formatDurationSummary(ambientUiHideSec)}`
+                        : `Auto-start off · Open anytime by pressing Up · ${
+                            ambientSlideshowIntervalSec <= 0
+                              ? 'Slide rotation off'
+                              : `Slides every ${ambientSlideshowIntervalSec}s`
+                          }`}
+                    </p>
+                  </div>
+                  <button
+                    ref={setControlRef('ap-ambient-autostart')}
+                    type="button"
+                    data-tv-focus={focusedId === 'ap-ambient-autostart' ? 'true' : undefined}
+                    onFocus={() => setFocus('ap-ambient-autostart')}
+                    onClick={() => {
+                      setFocus('ap-ambient-autostart');
+                      onToggleAutoStartAmbient();
+                    }}
+                    className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-xl px-4 text-xs font-semibold transition-colors ${
+                      autoStartAmbientMode
+                        ? 'bg-white text-[#07080A]'
+                        : 'border border-white/15 bg-white/8 text-white hover:bg-white/15'
+                    }`}
+                  >
+                    {autoStartAmbientMode ? 'Auto-Start On' : 'Auto-Start Off'}
+                  </button>
+                </div>
+
+                <p className="rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs leading-relaxed text-white/65">
+                  TV setup note: Turn off Android TV / Google’s built-in Screen Saver in System Settings so the TV does not override this Ambient Screen Saver.
+                </p>
+
+                {/* Ambient Mode Slide Change Rate */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium text-white/90">
+                      Ambient Mode Slide Rate
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-white/55 tabular-nums">
+                      {ambientSlideshowIntervalSec <= 0
+                        ? 'Off · Holds current slide while in Ambient Mode'
+                        : `Changes Ambient slides every ${ambientSlideshowIntervalSec}s`}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { sec: 0, label: 'Off' },
+                      { sec: 10, label: '10s' },
+                      { sec: 15, label: '15s' },
+                      { sec: 20, label: '20s' },
+                      { sec: 30, label: '30s' },
+                      { sec: 45, label: '45s' },
+                      { sec: 60, label: '60s' },
+                      { sec: 90, label: '90s' },
+                    ].map((opt) => {
+                      const controlId = `ap-ambient-rate-${opt.sec}`;
+                      return (
+                        <button
+                          ref={setControlRef(controlId)}
+                          key={opt.sec}
+                          type="button"
+                          data-tv-focus={focusedId === controlId ? 'true' : undefined}
+                          onFocus={() => setFocus(controlId)}
+                          onClick={() => {
+                            setFocus(controlId);
+                            onChangeAmbientSlideshowInterval(opt.sec);
+                          }}
+                          className={`min-h-[36px] whitespace-nowrap rounded-xl px-2.5 text-xs font-medium tabular-nums transition-colors ${
+                            ambientSlideshowIntervalSec === opt.sec
+                              ? 'bg-white font-semibold text-[#07080A]'
+                              : 'border border-white/15 bg-white/5 text-white/75 hover:bg-white/12'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Start Ambient Mode After Inactivity */}
+                <div className="space-y-2 border-t border-white/10 pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-medium text-white/90">
+                        Start Ambient Mode After Inactivity
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-white/55 tabular-nums">
+                        Starts after {formatDurationSummary(ambientInactivitySec)} with no button press or launched app on Home (min 10s)
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { sec: 15, label: '15s' },
+                      { sec: 30, label: '30s' },
+                      { sec: 60, label: '1m' },
+                      { sec: 120, label: '2m' },
+                      { sec: 300, label: '5m' },
+                      { sec: 600, label: '10m' },
+                      { sec: 900, label: '15m' },
+                    ].map((opt) => {
+                      const controlId = `ap-ambient-idle-${opt.sec}`;
+                      return (
+                        <button
+                          ref={setControlRef(controlId)}
+                          key={opt.sec}
+                          type="button"
+                          data-tv-focus={focusedId === controlId ? 'true' : undefined}
+                          onFocus={() => setFocus(controlId)}
+                          onClick={() => {
+                            setFocus(controlId);
+                            setAmbientDurationError(null);
+                            onChangeAmbientInactivity(opt.sec);
+                          }}
+                          className={`min-h-[36px] whitespace-nowrap rounded-xl px-3 text-xs font-medium tabular-nums transition-colors ${
+                            ambientInactivitySec === opt.sec
+                              ? 'bg-white font-semibold text-[#07080A]'
+                              : 'border border-white/15 bg-white/5 text-white/75 hover:bg-white/12'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {(() => {
+                    const applyIdleDraft = (
+                      unitOverride?: 'sec' | 'min',
+                      silentIfInvalid = false
+                    ) => {
+                      const num = Number.parseFloat(inactivityDraftValue.trim());
+                      if (!Number.isFinite(num) || num <= 0) {
+                        if (!silentIfInvalid) {
+                          setAmbientDurationError('Enter a positive inactivity time.');
+                        }
+                        return;
+                      }
+                      const activeUnit = unitOverride ?? inactivityDraftUnit;
+                      const rawSec = activeUnit === 'min' ? num * 60 : num;
+                      const clamped = Math.min(86400, Math.max(10, Math.round(rawSec)));
+                      setAmbientDurationError(null);
+                      onChangeAmbientInactivity(clamped);
+                    };
+                    return (
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <input
+                          ref={setControlRef('ap-ambient-idle-input')}
+                          type="text"
+                          inputMode="decimal"
+                          value={inactivityDraftValue}
+                          data-tv-focus={focusedId === 'ap-ambient-idle-input' ? 'true' : undefined}
+                          onFocus={() => setFocus('ap-ambient-idle-input')}
+                          onBlur={(e) => {
+                            const nextFocused = e.relatedTarget as HTMLElement | null;
+                            if (
+                              nextFocused &&
+                              (nextFocused === controlRefs.current['ap-ambient-idle-unit'] ||
+                                nextFocused === controlRefs.current['ap-ambient-idle-apply'])
+                            ) {
+                              return;
+                            }
+                            applyIdleDraft(undefined, true);
+                          }}
+                          onKeyDown={(e) => {
+                            if (
+                              e.key === 'Enter' &&
+                              isActivelyEditingTextElement(e.currentTarget)
+                            ) {
+                              e.preventDefault();
+                              armTextInputBorderOnly(e.currentTarget);
+                              applyIdleDraft();
+                            }
+                          }}
+                          onChange={(e) => {
+                            setInactivityDraftValue(e.target.value);
+                            if (ambientDurationError) setAmbientDurationError(null);
+                          }}
+                          placeholder="5"
+                          aria-label="Custom inactivity delay value"
+                          className="min-h-[36px] w-24 rounded-xl border border-white/15 bg-black/40 px-3 text-xs text-white tabular-nums placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                        />
+                        <button
+                          ref={setControlRef('ap-ambient-idle-unit')}
+                          type="button"
+                          data-tv-focus={focusedId === 'ap-ambient-idle-unit' ? 'true' : undefined}
+                          onFocus={() => setFocus('ap-ambient-idle-unit')}
+                          onClick={() => {
+                            setFocus('ap-ambient-idle-unit');
+                            const nextUnit = inactivityDraftUnit === 'min' ? 'sec' : 'min';
+                            setInactivityDraftUnit(nextUnit);
+                            applyIdleDraft(nextUnit, true);
+                          }}
+                          aria-label="Toggle inactivity unit between seconds and minutes"
+                          className="min-h-[36px] whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white hover:bg-white/15"
+                        >
+                          {inactivityDraftUnit === 'min' ? 'min' : 'sec'}
+                        </button>
+                        <button
+                          ref={setControlRef('ap-ambient-idle-apply')}
+                          type="button"
+                          data-tv-focus={focusedId === 'ap-ambient-idle-apply' ? 'true' : undefined}
+                          onFocus={() => setFocus('ap-ambient-idle-apply')}
+                          onClick={() => {
+                            setFocus('ap-ambient-idle-apply');
+                            applyIdleDraft();
+                          }}
+                          className="min-h-[36px] whitespace-nowrap rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+                        >
+                          Apply
+                        </button>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {/* Hide Ambient Mode UI After */}
+                <div className="space-y-2 border-t border-white/10 pt-3">
+                  <div>
+                    <div className="text-xs font-medium text-white/90">
+                      Hide Ambient Mode UI After
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-white/55 tabular-nums">
+                      Title, arrows, and return chevron fade out after {formatDurationSummary(ambientUiHideSec)} and stay hidden across auto-slides
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { sec: 3, label: '3s' },
+                      { sec: 5, label: '5s' },
+                      { sec: 10, label: '10s' },
+                      { sec: 15, label: '15s' },
+                      { sec: 30, label: '30s' },
+                    ].map((opt) => {
+                      const controlId = `ap-ambient-ui-${opt.sec}`;
+                      return (
+                        <button
+                          ref={setControlRef(controlId)}
+                          key={opt.sec}
+                          type="button"
+                          data-tv-focus={focusedId === controlId ? 'true' : undefined}
+                          onFocus={() => setFocus(controlId)}
+                          onClick={() => {
+                            setFocus(controlId);
+                            setAmbientDurationError(null);
+                            onChangeAmbientUiHide(opt.sec);
+                          }}
+                          className={`min-h-[36px] whitespace-nowrap rounded-xl px-3 text-xs font-medium tabular-nums transition-colors ${
+                            ambientUiHideSec === opt.sec
+                              ? 'bg-white font-semibold text-[#07080A]'
+                              : 'border border-white/15 bg-white/5 text-white/75 hover:bg-white/12'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {(() => {
+                    const applyUiHideDraft = (
+                      unitOverride?: 'sec' | 'min',
+                      silentIfInvalid = false
+                    ) => {
+                      const num = Number.parseFloat(uiHideDraftValue.trim());
+                      if (!Number.isFinite(num) || num <= 0) {
+                        if (!silentIfInvalid) {
+                          setAmbientDurationError('Enter a positive UI hide time.');
+                        }
+                        return;
+                      }
+                      const activeUnit = unitOverride ?? uiHideDraftUnit;
+                      const rawSec = activeUnit === 'min' ? num * 60 : num;
+                      const clamped = Math.min(3600, Math.max(1, Math.round(rawSec)));
+                      setAmbientDurationError(null);
+                      onChangeAmbientUiHide(clamped);
+                    };
+                    return (
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <input
+                          ref={setControlRef('ap-ambient-ui-input')}
+                          type="text"
+                          inputMode="decimal"
+                          value={uiHideDraftValue}
+                          data-tv-focus={focusedId === 'ap-ambient-ui-input' ? 'true' : undefined}
+                          onFocus={() => setFocus('ap-ambient-ui-input')}
+                          onBlur={(e) => {
+                            const nextFocused = e.relatedTarget as HTMLElement | null;
+                            if (
+                              nextFocused &&
+                              (nextFocused === controlRefs.current['ap-ambient-ui-unit'] ||
+                                nextFocused === controlRefs.current['ap-ambient-ui-apply'])
+                            ) {
+                              return;
+                            }
+                            applyUiHideDraft(undefined, true);
+                          }}
+                          onKeyDown={(e) => {
+                            if (
+                              e.key === 'Enter' &&
+                              isActivelyEditingTextElement(e.currentTarget)
+                            ) {
+                              e.preventDefault();
+                              armTextInputBorderOnly(e.currentTarget);
+                              applyUiHideDraft();
+                            }
+                          }}
+                          onChange={(e) => {
+                            setUiHideDraftValue(e.target.value);
+                            if (ambientDurationError) setAmbientDurationError(null);
+                          }}
+                          placeholder="10"
+                          aria-label="Custom Ambient UI hide delay value"
+                          className="min-h-[36px] w-24 rounded-xl border border-white/15 bg-black/40 px-3 text-xs text-white tabular-nums placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                        />
+                        <button
+                          ref={setControlRef('ap-ambient-ui-unit')}
+                          type="button"
+                          data-tv-focus={focusedId === 'ap-ambient-ui-unit' ? 'true' : undefined}
+                          onFocus={() => setFocus('ap-ambient-ui-unit')}
+                          onClick={() => {
+                            setFocus('ap-ambient-ui-unit');
+                            const nextUnit = uiHideDraftUnit === 'min' ? 'sec' : 'min';
+                            setUiHideDraftUnit(nextUnit);
+                            applyUiHideDraft(nextUnit, true);
+                          }}
+                          aria-label="Toggle UI hide unit between seconds and minutes"
+                          className="min-h-[36px] whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white hover:bg-white/15"
+                        >
+                          {uiHideDraftUnit === 'min' ? 'min' : 'sec'}
+                        </button>
+                        <button
+                          ref={setControlRef('ap-ambient-ui-apply')}
+                          type="button"
+                          data-tv-focus={focusedId === 'ap-ambient-ui-apply' ? 'true' : undefined}
+                          onFocus={() => setFocus('ap-ambient-ui-apply')}
+                          onClick={() => {
+                            setFocus('ap-ambient-ui-apply');
+                            applyUiHideDraft();
+                          }}
+                          className="min-h-[36px] whitespace-nowrap rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+                        >
+                          Apply
+                        </button>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {ambientDurationError && (
+                  <p className="text-xs text-amber-300">{ambientDurationError}</p>
+                )}
               </div>
 
               {/* Active Slideshow Pools */}

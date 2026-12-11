@@ -511,10 +511,47 @@ export default function App() {
         ? stored.animationQuality
         : DEFAULT_SETTINGS.animationQuality;
 
+    const slideshowIntervalSec =
+      typeof stored.slideshowIntervalSec === 'number' &&
+      Number.isFinite(stored.slideshowIntervalSec)
+        ? stored.slideshowIntervalSec <= 0
+          ? 0
+          : Math.round(stored.slideshowIntervalSec)
+        : DEFAULT_SETTINGS.slideshowIntervalSec;
+    const autoStartAmbientMode =
+      typeof stored.autoStartAmbientMode === 'boolean'
+        ? stored.autoStartAmbientMode
+        : DEFAULT_SETTINGS.autoStartAmbientMode;
+    const ambientInactivitySec =
+      typeof stored.ambientInactivitySec === 'number' &&
+      Number.isFinite(stored.ambientInactivitySec)
+        ? Math.min(86400, Math.max(10, Math.round(stored.ambientInactivitySec)))
+        : DEFAULT_SETTINGS.ambientInactivitySec;
+    const ambientSlideshowIntervalSec =
+      typeof stored.ambientSlideshowIntervalSec === 'number' &&
+      Number.isFinite(stored.ambientSlideshowIntervalSec)
+        ? Math.max(0, Math.round(stored.ambientSlideshowIntervalSec))
+        : DEFAULT_SETTINGS.ambientSlideshowIntervalSec;
+    const ambientUiHideSec =
+      typeof stored.ambientUiHideSec === 'number' &&
+      Number.isFinite(stored.ambientUiHideSec)
+        ? Math.min(3600, Math.max(1, Math.round(stored.ambientUiHideSec)))
+        : DEFAULT_SETTINGS.ambientUiHideSec;
+    const pinnedWallpaperId =
+      typeof stored.pinnedWallpaperId === 'string' && stored.pinnedWallpaperId.trim()
+        ? stored.pinnedWallpaperId
+        : null;
+
     return {
       ...DEFAULT_SETTINGS,
       ...stored,
       animationQuality,
+      slideshowIntervalSec,
+      pinnedWallpaperId,
+      autoStartAmbientMode,
+      ambientInactivitySec,
+      ambientSlideshowIntervalSec,
+      ambientUiHideSec,
       savedWifiPasswords,
       slideshowPools: {
         ...DEFAULT_SLIDESHOW_POOLS,
@@ -902,7 +939,7 @@ export default function App() {
         };
       });
 
-      if (deleteSet.has(activeWallpaperId)) {
+      if (deleteSet.has(activeWallpaperId) || (settings.pinnedWallpaperId && deleteSet.has(settings.pinnedWallpaperId))) {
         const remainingCurated = curVisibleCurated.filter(
           (w) => !deleteSet.has(w.id)
         );
@@ -912,7 +949,12 @@ export default function App() {
           ...nextCustomWallpapers,
         ];
         if (remaining[0]) {
-          setActiveWallpaperId(remaining[0].id);
+          if (deleteSet.has(activeWallpaperId)) {
+            setActiveWallpaperId(remaining[0].id);
+          }
+          if (settings.pinnedWallpaperId && deleteSet.has(settings.pinnedWallpaperId)) {
+            setSettings((s) => ({ ...s, pinnedWallpaperId: remaining[0].id }));
+          }
         }
       }
 
@@ -920,7 +962,7 @@ export default function App() {
         void clearDeviceImageCaches();
       }
     },
-    [activeWallpaperId]
+    [activeWallpaperId, settings.pinnedWallpaperId]
   );
 
   const refreshNativeApps = useCallback(async () => {
@@ -1287,12 +1329,27 @@ export default function App() {
     );
   }, [allWallpapers, activeSlideshowPool, activeWallpaperId]);
 
+  const pinnedWallpaper = useMemo(() => {
+    if (settings.pinnedWallpaperId) {
+      const match = allWallpapers.find((w) => w.id === settings.pinnedWallpaperId);
+      if (match) return match;
+    }
+    return activeWallpaper;
+  }, [allWallpapers, settings.pinnedWallpaperId, activeWallpaper]);
+
+  const selectMainWallpaper = useCallback((id: string) => {
+    setActiveWallpaperId(id);
+    setSettings((s) =>
+      s.slideshowIntervalSec <= 0 ? { ...s, pinnedWallpaperId: id } : s
+    );
+  }, []);
+
   // If weather sync is active and weather shifts or sync turns on, align current background if mismatched
-  // Skip automatic swaps when slideshow timing is set to Indefinite (-1) so only manual selection or Next/Prev buttons change it.
+  // Skip automatic swaps on Home when main slideshow timing is Off (0) so pinned wallpaper stays locked.
   useEffect(() => {
     if (
       !settings.syncBackgroundToWeather ||
-      settings.slideshowIntervalSec < 0 ||
+      (settings.slideshowIntervalSec <= 0 && screen !== 'ambient') ||
       activeSlideshowPool.length === 0
     ) {
       return;
@@ -1304,6 +1361,7 @@ export default function App() {
   }, [
     settings.syncBackgroundToWeather,
     settings.slideshowIntervalSec,
+    screen,
     activeWeatherTag,
     activeSlideshowPool,
     activeWallpaper.id,
@@ -1353,8 +1411,13 @@ export default function App() {
         curId,
       ];
       setActiveWallpaperId(nextId);
+      if (screen !== 'ambient' && settings.slideshowIntervalSec <= 0) {
+        setSettings((s) =>
+          s.slideshowIntervalSec <= 0 ? { ...s, pinnedWallpaperId: nextId } : s
+        );
+      }
     }
-  }, [activeSlideshowPool, activeWallpaper.id]);
+  }, [activeSlideshowPool, activeWallpaper.id, screen, settings.slideshowIntervalSec]);
 
   const handlePrevWallpaper = useCallback(() => {
     if (activeSlideshowPool.length <= 1) return;
@@ -1415,17 +1478,156 @@ export default function App() {
     return activeSlideshowPool.find((w) => w.id !== activeWallpaper.id) ?? null;
   }, [activeSlideshowPool, nextSlideshowWallpaperId, activeWallpaper.id]);
 
-  // Slideshow timer
+  // Slideshow timer (independent rate when Ambient Mode is active)
+  const effectiveSlideshowSec =
+    screen === 'ambient'
+      ? settings.ambientSlideshowIntervalSec
+      : settings.slideshowIntervalSec;
+
   useEffect(() => {
-    if (settings.slideshowIntervalSec <= 0 || activeSlideshowPool.length <= 1) {
+    if (effectiveSlideshowSec <= 0 || activeSlideshowPool.length <= 1) {
       return;
     }
     const timer = window.setInterval(
       handleNextWallpaper,
-      settings.slideshowIntervalSec * 1000
+      effectiveSlideshowSec * 1000
     );
     return () => window.clearInterval(timer);
-  }, [settings.slideshowIntervalSec, activeSlideshowPool.length, handleNextWallpaper]);
+  }, [effectiveSlideshowSec, activeSlideshowPool.length, handleNextWallpaper]);
+
+  // Enter / Exit Ambient Mode (restoring pinned background if Main Auto-Advance is Off)
+  const preAmbientWallpaperIdRef = useRef<string | null>(null);
+  const activeWallpaperRef = useRef(activeWallpaper);
+  activeWallpaperRef.current = activeWallpaper;
+  const pinnedWallpaperRef = useRef(pinnedWallpaper);
+  pinnedWallpaperRef.current = pinnedWallpaper;
+  const slideshowIntervalSecRef = useRef(settings.slideshowIntervalSec);
+  slideshowIntervalSecRef.current = settings.slideshowIntervalSec;
+
+  const enterAmbientMode = useCallback(() => {
+    if (screen === 'ambient') return;
+    const mainId =
+      slideshowIntervalSecRef.current <= 0
+        ? pinnedWallpaperRef.current.id
+        : activeWallpaperRef.current.id;
+    preAmbientWallpaperIdRef.current = mainId;
+    setAmbientRevealSignal((n) => n + 1);
+    setScreen('ambient');
+  }, [screen]);
+
+  const enterAmbientModeRef = useRef(enterAmbientMode);
+  enterAmbientModeRef.current = enterAmbientMode;
+
+  const exitAmbientMode = useCallback(() => {
+    if (slideshowIntervalSecRef.current <= 0) {
+      const restoreId =
+        settings.pinnedWallpaperId ?? preAmbientWallpaperIdRef.current;
+      if (restoreId && allWallpapers.some((w) => w.id === restoreId)) {
+        setActiveWallpaperId(restoreId);
+      }
+    }
+    preAmbientWallpaperIdRef.current = null;
+    setScreen('default');
+  }, [allWallpapers, settings.pinnedWallpaperId]);
+
+  // Home inactivity timer for Auto-Start Ambient Mode (main screen only, no active modal)
+  const resetInactivityTimerRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!settings.autoStartAmbientMode || screen !== 'default' || modal !== null) {
+      return;
+    }
+    let timeoutId: number | null = null;
+    let pollId: number | null = null;
+    const delayMs =
+      Math.min(86400, Math.max(10, settings.ambientInactivitySec)) * 1000;
+    let deadlineAt = Date.now() + delayMs;
+    let triggered = false;
+
+    const triggerIfReady = () => {
+      if (triggered || document.visibilityState !== 'visible') return;
+      if (Date.now() >= deadlineAt) {
+        triggered = true;
+        if (timeoutId !== null) {
+          window.clearTimeout(timeoutId);
+          timeoutId = null;
+        }
+        if (pollId !== null) {
+          window.clearInterval(pollId);
+          pollId = null;
+        }
+        enterAmbientModeRef.current();
+      }
+    };
+
+    const schedule = () => {
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+      if (pollId !== null) {
+        window.clearInterval(pollId);
+        pollId = null;
+      }
+      triggered = false;
+      if (document.visibilityState !== 'visible') return;
+      deadlineAt = Date.now() + delayMs;
+      timeoutId = window.setTimeout(triggerIfReady, delayMs);
+      pollId = window.setInterval(triggerIfReady, 1000);
+    };
+
+    resetInactivityTimerRef.current = schedule;
+    schedule();
+
+    const onUserActivity = () => {
+      schedule();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        schedule();
+      } else {
+        if (timeoutId !== null) {
+          window.clearTimeout(timeoutId);
+          timeoutId = null;
+        }
+        if (pollId !== null) {
+          window.clearInterval(pollId);
+          pollId = null;
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onUserActivity, true);
+    window.addEventListener('pointerdown', onUserActivity, true);
+    window.addEventListener('touchstart', onUserActivity, true);
+    window.addEventListener('wheel', onUserActivity, true);
+    window.addEventListener('focus', onUserActivity);
+    window.addEventListener('tv-hardware-dpad', onUserActivity);
+    window.addEventListener('tv-hardware-back', onUserActivity);
+    window.addEventListener('tv-hardware-settings', onUserActivity);
+    window.addEventListener('tv-hardware-ok-longpress', onUserActivity);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      resetInactivityTimerRef.current = () => {};
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      if (pollId !== null) window.clearInterval(pollId);
+      window.removeEventListener('keydown', onUserActivity, true);
+      window.removeEventListener('pointerdown', onUserActivity, true);
+      window.removeEventListener('touchstart', onUserActivity, true);
+      window.removeEventListener('wheel', onUserActivity, true);
+      window.removeEventListener('focus', onUserActivity);
+      window.removeEventListener('tv-hardware-dpad', onUserActivity);
+      window.removeEventListener('tv-hardware-back', onUserActivity);
+      window.removeEventListener('tv-hardware-settings', onUserActivity);
+      window.removeEventListener('tv-hardware-ok-longpress', onUserActivity);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [
+    settings.autoStartAmbientMode,
+    settings.ambientInactivitySec,
+    screen,
+    modal,
+  ]);
 
   // Launch & system settings feedback toast
   const [launchToast, setLaunchToast] = useState<{ title: string; detail: string } | null>(null);
@@ -1460,6 +1662,7 @@ export default function App() {
       if (performance.now() < suppressOkLaunchUntilRef.current) {
         return;
       }
+      resetInactivityTimerRef.current();
       setModal(null);
       if (isNativeAndroid) {
         void launchNativeApp(app.packageName).then((res) => {
@@ -1877,8 +2080,7 @@ export default function App() {
             setScreen('weather');
           }
         } else if (dir === 'up') {
-          setAmbientRevealSignal((n) => n + 1);
-          setScreen('ambient');
+          enterAmbientMode();
         } else if (dir === 'down') {
           setDrawerFocusIndex(homeFocusIndex);
           setScreen('apps-drawer');
@@ -1888,7 +2090,7 @@ export default function App() {
 
       if (screen === 'ambient') {
         if (dir === 'down') {
-          setScreen('default');
+          exitAmbientMode();
         } else if (dir === 'up') {
           setAmbientRevealSignal((n) => n + 1);
         } else if (dir === 'right') {
@@ -2107,6 +2309,8 @@ export default function App() {
       handleSwapOrMoveApp,
       handleNextWallpaper,
       handlePrevWallpaper,
+      enterAmbientMode,
+      exitAmbientMode,
       useLiteMode,
     ]
   );
@@ -2224,9 +2428,13 @@ export default function App() {
       }
     }
     if (screen !== 'default') {
-      setScreen('default');
+      if (screen === 'ambient') {
+        exitAmbientMode();
+      } else {
+        setScreen('default');
+      }
     }
-  }, [modal, movingAppId, screen]);
+  }, [modal, movingAppId, screen, exitAmbientMode]);
 
   // Keyboard D-pad & Android TV Hardware Back / OK long-press listener
   const enterHoldTimerRef = useRef<number | null>(null);
@@ -2268,6 +2476,22 @@ export default function App() {
   dispatchDirectionRef.current = dispatchDirectionDebounced;
   const handleBackRef = useRef(handleBack);
   handleBackRef.current = handleBack;
+  const handleRemoteSettings = useCallback(() => {
+    setTouchRemoteSuppressed(true);
+    const activeEl = document.activeElement as HTMLElement | null;
+    if (isTextInputElement(activeEl) && isActivelyEditingTextElement(activeEl)) {
+      armTextInputBorderOnly(activeEl);
+      activeEl.blur();
+    }
+    if (movingAppId) {
+      setMovingAppId(null);
+    }
+    setModal((prev) =>
+      prev?.type === 'full-settings' ? null : { type: 'full-settings', tab: 'display' }
+    );
+  }, [movingAppId]);
+  const handleRemoteSettingsRef = useRef(handleRemoteSettings);
+  handleRemoteSettingsRef.current = handleRemoteSettings;
   const handleOkTapRef = useRef(handleOkTap);
   handleOkTapRef.current = handleOkTap;
   const handleOkLongPressRef = useRef(handleOkLongPress);
@@ -2377,6 +2601,13 @@ export default function App() {
           return;
         }
         handleBackRef.current();
+        return;
+      }
+
+      if (e.key === 'Settings' || e.code === 'Settings') {
+        e.preventDefault();
+        if (e.repeat) return;
+        handleRemoteSettingsRef.current();
         return;
       }
 
@@ -2534,6 +2765,10 @@ export default function App() {
       handleBackRef.current();
     };
 
+    const onHardwareSettings = () => {
+      handleRemoteSettingsRef.current();
+    };
+
     const onHardwareDpad = (e: Event) => {
       const detail = (e as CustomEvent<string>).detail;
       if (
@@ -2590,6 +2825,7 @@ export default function App() {
     window.addEventListener('click', onCaptureClick, true);
     window.addEventListener('pointerup', onCapturePointerUp, true);
     window.addEventListener('tv-hardware-back', onHardwareBack);
+    window.addEventListener('tv-hardware-settings', onHardwareSettings);
     window.addEventListener('tv-hardware-dpad', onHardwareDpad);
     window.addEventListener('tv-hardware-ok-longpress', onHardwareOkLongPress);
     window.addEventListener('tv-hardware-ok-longpress-end', onHardwareOkLongPressEnd);
@@ -2601,6 +2837,7 @@ export default function App() {
       window.removeEventListener('click', onCaptureClick, true);
       window.removeEventListener('pointerup', onCapturePointerUp, true);
       window.removeEventListener('tv-hardware-back', onHardwareBack);
+      window.removeEventListener('tv-hardware-settings', onHardwareSettings);
       window.removeEventListener('tv-hardware-dpad', onHardwareDpad);
       window.removeEventListener('tv-hardware-ok-longpress', onHardwareOkLongPress);
       window.removeEventListener('tv-hardware-ok-longpress-end', onHardwareOkLongPressEnd);
@@ -2652,13 +2889,12 @@ export default function App() {
       }
     } else {
       if (dy > 65 && screen === 'default') {
-        setAmbientRevealSignal((n) => n + 1);
-        setScreen('ambient');
+        enterAmbientMode();
       } else if (dy < -65 && screen === 'default') {
         setDrawerFocusIndex(homeFocusIndex);
         setScreen('apps-drawer');
       } else if (dy < -65 && screen === 'ambient') {
-        setScreen('default');
+        exitAmbientMode();
       } else if (dy > 55 && screen === 'ambient') {
         setAmbientRevealSignal((n) => n + 1);
       }
@@ -2720,10 +2956,7 @@ export default function App() {
               )}
               <button
                 type="button"
-                onClick={() => {
-                  setAmbientRevealSignal((n) => n + 1);
-                  setScreen('ambient');
-                }}
+                onClick={enterAmbientMode}
                 aria-label="Enter Ambient artwork view"
                 className={`${
                   settings.showClock ? 'mt-1.5' : ''
@@ -2829,7 +3062,8 @@ export default function App() {
           <AmbientView
             wallpaper={activeWallpaper}
             revealSignal={ambientRevealSignal}
-            onExitAmbient={() => setScreen('default')}
+            uiHideDelaySec={settings.ambientUiHideSec}
+            onExitAmbient={exitAmbientMode}
             onPrevWallpaper={handlePrevWallpaper}
             onNextWallpaper={handleNextWallpaper}
             onOpenQrDetail={() => setModal({ type: 'qr-detail' })}
@@ -3039,6 +3273,10 @@ export default function App() {
           customUrlWallpapers={customUrlWallpapers}
           activeWallpaperId={activeWallpaper.id}
           slideshowIntervalSec={settings.slideshowIntervalSec}
+          autoStartAmbientMode={settings.autoStartAmbientMode}
+          ambientInactivitySec={settings.ambientInactivitySec}
+          ambientSlideshowIntervalSec={settings.ambientSlideshowIntervalSec}
+          ambientUiHideSec={settings.ambientUiHideSec}
           slideshowPools={settings.slideshowPools}
           customAlbumPools={settings.customAlbumPools}
           syncBackgroundToWeather={settings.syncBackgroundToWeather}
@@ -3181,7 +3419,7 @@ export default function App() {
               setPurgedRemoteItems(getPurgedRemoteCatalogItems());
             }
           }}
-          onSelectWallpaper={(id) => setActiveWallpaperId(id)}
+          onSelectWallpaper={selectMainWallpaper}
           onUploadFiles={async (files, meta?: LocalAlbumUploadMeta) => {
             const added = await saveLocalAlbumFiles(files, meta);
             if (added.length > 0) {
@@ -3205,15 +3443,20 @@ export default function App() {
                     : s.slideshowPools,
                 };
               });
-              setActiveWallpaperId(added[0].id);
+              selectMainWallpaper(added[0].id);
             }
           }}
           onDeleteLocalPhoto={async (id) => {
             await removeLocalAlbumPhoto(id);
             const remaining = allWallpapers.filter((w) => w.id !== id);
             setLocalWallpapers((prev) => prev.filter((p) => p.id !== id));
-            if (activeWallpaperId === id && remaining[0]) {
-              setActiveWallpaperId(remaining[0].id);
+            if (remaining[0]) {
+              if (activeWallpaperId === id) {
+                setActiveWallpaperId(remaining[0].id);
+              }
+              if (settings.pinnedWallpaperId === id) {
+                setSettings((s) => ({ ...s, pinnedWallpaperId: remaining[0].id }));
+              }
             }
           }}
           onHideCuratedWallpaper={(id) => {
@@ -3234,8 +3477,13 @@ export default function App() {
                 ),
               }));
             }
-            if (activeWallpaperId === id && remaining[0]) {
-              setActiveWallpaperId(remaining[0].id);
+            if (remaining[0]) {
+              if (activeWallpaperId === id) {
+                setActiveWallpaperId(remaining[0].id);
+              }
+              if (settings.pinnedWallpaperId === id) {
+                setSettings((s) => ({ ...s, pinnedWallpaperId: remaining[0].id }));
+              }
             }
           }}
           onClearLocalAlbum={async () => {
@@ -3271,7 +3519,7 @@ export default function App() {
                 ? s.slideshowPools
                 : { ...s.slideshowPools, 'custom-urls': true },
             }));
-            setActiveWallpaperId(item.id);
+            selectMainWallpaper(item.id);
           }}
           onAddCustomUrlBatch={(items, album, weatherTags) => {
             if (!Array.isArray(items) || items.length === 0) return;
@@ -3364,7 +3612,7 @@ export default function App() {
                     : { ...s.slideshowPools, 'custom-urls': true },
                 };
               });
-              setActiveWallpaperId(created[0].id);
+              selectMainWallpaper(created[0].id);
             }
 
             if (pendingPanoramas.length > 0) {
@@ -3421,7 +3669,7 @@ export default function App() {
                   };
                 });
                 if (created.length === 0) {
-                  setActiveWallpaperId(resolvedItems[0].id);
+                  selectMainWallpaper(resolvedItems[0].id);
                 }
               })();
             }
@@ -3439,12 +3687,46 @@ export default function App() {
             }
             const remaining = allWallpapers.filter((w) => w.id !== id);
             setCustomUrlWallpapers((prev) => prev.filter((u) => u.id !== id));
-            if (activeWallpaperId === id && remaining[0]) {
-              setActiveWallpaperId(remaining[0].id);
+            if (remaining[0]) {
+              if (activeWallpaperId === id) {
+                setActiveWallpaperId(remaining[0].id);
+              }
+              if (settings.pinnedWallpaperId === id) {
+                setSettings((s) => ({ ...s, pinnedWallpaperId: remaining[0].id }));
+              }
             }
           }}
-          onChangeSlideshowInterval={(sec) =>
-            setSettings((s) => ({ ...s, slideshowIntervalSec: sec }))
+          onChangeSlideshowInterval={(sec) => {
+            const normalized = sec <= 0 ? 0 : sec;
+            setSettings((s) => ({
+              ...s,
+              slideshowIntervalSec: normalized,
+              ...(normalized === 0 ? { pinnedWallpaperId: activeWallpaper.id } : {}),
+            }));
+          }}
+          onToggleAutoStartAmbient={() =>
+            setSettings((s) => ({
+              ...s,
+              autoStartAmbientMode: !s.autoStartAmbientMode,
+            }))
+          }
+          onChangeAmbientInactivity={(sec) =>
+            setSettings((s) => ({
+              ...s,
+              ambientInactivitySec: Math.min(86400, Math.max(10, Math.round(sec))),
+            }))
+          }
+          onChangeAmbientSlideshowInterval={(sec) =>
+            setSettings((s) => ({
+              ...s,
+              ambientSlideshowIntervalSec: Math.max(0, Math.round(sec)),
+            }))
+          }
+          onChangeAmbientUiHide={(sec) =>
+            setSettings((s) => ({
+              ...s,
+              ambientUiHideSec: Math.min(3600, Math.max(1, Math.round(sec))),
+            }))
           }
           onUpdateWallpaperMeta={(id, title, creator, album) => {
             const cleanTitle = sanitizeWallpaperText(title, 80);
@@ -3564,6 +3846,7 @@ export default function App() {
           weather={weather}
           apps={apps}
           activeWallpaper={activeWallpaper}
+          pinnedWallpaper={pinnedWallpaper}
           onUpdateSettings={(patch) => {
             if (patch.showTouchRemote) setTouchRemoteSuppressed(false);
             setSettings((s) => ({ ...s, ...patch }));

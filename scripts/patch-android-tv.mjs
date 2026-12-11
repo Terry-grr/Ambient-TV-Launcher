@@ -4641,6 +4641,11 @@ public class MainActivity extends BridgeActivity {
             || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER;
     }
 
+    private boolean isSettingsKeyCode(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_SETTINGS
+            || keyCode == KeyEvent.KEYCODE_MENU;
+    }
+
     private String mapDpadDirection(int keyCode) {
         switch (keyCode) {
             case KeyEvent.KEYCODE_DPAD_UP:
@@ -5283,6 +5288,19 @@ public class MainActivity extends BridgeActivity {
         final WebView wv = getBridge() != null ? getBridge().getWebView() : null;
         if (wv != null && !wv.hasFocus()) {
             wv.requestFocus();
+        }
+        if (isSettingsKeyCode(event.getKeyCode())) {
+            int action = event.getAction();
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0 && wv != null) {
+                Log.d(LOG_TAG, "Hardware Settings key pressed (keyCode=" + event.getKeyCode() + "); opening Launcher Settings.");
+                wv.post(() ->
+                    wv.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('tv-hardware-settings'));",
+                        null
+                    )
+                );
+            }
+            return true;
         }
         if (isOkKeyCode(event.getKeyCode())) {
             int action = event.getAction();

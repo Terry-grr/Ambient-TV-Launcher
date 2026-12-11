@@ -5,17 +5,17 @@ import { WallpaperItem } from '../types/launcher';
 interface AmbientViewProps {
   wallpaper: WallpaperItem;
   revealSignal: number;
+  uiHideDelaySec?: number;
   onExitAmbient: () => void;
   onPrevWallpaper: () => void;
   onNextWallpaper: () => void;
   onOpenQrDetail: () => void;
 }
 
-const CREDIT_HIDE_DELAY_MS = 10_000;
-
 export const AmbientView: React.FC<AmbientViewProps> = ({
   wallpaper,
   revealSignal,
+  uiHideDelaySec = 10,
   onExitAmbient,
   onPrevWallpaper,
   onNextWallpaper,
@@ -23,14 +23,15 @@ export const AmbientView: React.FC<AmbientViewProps> = ({
 }) => {
   const [showCreditBox, setShowCreditBox] = useState(true);
   const [tapRevealCount, setTapRevealCount] = useState(0);
+  const hideDelayMs = Math.max(1, Math.round(uiHideDelaySec)) * 1000;
 
   useEffect(() => {
     setShowCreditBox(true);
     const timer = window.setTimeout(() => {
       setShowCreditBox(false);
-    }, CREDIT_HIDE_DELAY_MS);
+    }, hideDelayMs);
     return () => window.clearTimeout(timer);
-  }, [wallpaper.id, revealSignal, tapRevealCount]);
+  }, [revealSignal, tapRevealCount, hideDelayMs]);
 
   const handleReveal = () => {
     setShowCreditBox(true);
@@ -39,7 +40,7 @@ export const AmbientView: React.FC<AmbientViewProps> = ({
 
   return (
     <div className="relative flex h-full w-full flex-col justify-between p-4 sm:px-10 sm:py-7">
-      {/* Tap anywhere on open canvas to unhide title & controls for 10s */}
+      {/* Tap anywhere on open canvas to unhide title & controls */}
       <button
         type="button"
         onClick={handleReveal}
@@ -94,6 +95,7 @@ export const AmbientView: React.FC<AmbientViewProps> = ({
           type="button"
           onClick={(e) => {
             e.stopPropagation();
+            handleReveal();
             onPrevWallpaper();
           }}
           tabIndex={showCreditBox ? 0 : -1}
@@ -109,6 +111,7 @@ export const AmbientView: React.FC<AmbientViewProps> = ({
           type="button"
           onClick={(e) => {
             e.stopPropagation();
+            handleReveal();
             onNextWallpaper();
           }}
           tabIndex={showCreditBox ? 0 : -1}

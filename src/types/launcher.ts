@@ -202,7 +202,12 @@ export interface LauncherSettings {
   scrimOpacity: number; // 0.35 to 0.85
   ferrofluidIntensity: FerrofluidIntensity;
   animationQuality: AnimationQuality;
-  slideshowIntervalSec: number; // -1 = indefinite (manual only), 0 = off, 20, 45, 90, 120, 180, 240
+  slideshowIntervalSec: number; // 0 = off (pinned), 20, 45, 90, 120, 180, 240
+  pinnedWallpaperId?: string | null;
+  autoStartAmbientMode: boolean;
+  ambientInactivitySec: number;
+  ambientSlideshowIntervalSec: number; // 0 = off, 10, 15, 20, 30, 45, 60, 90
+  ambientUiHideSec: number;
   slideshowPools: Record<SlideshowPoolKey, boolean>;
   customAlbumPools: Record<string, boolean>;
   syncBackgroundToWeather: boolean;

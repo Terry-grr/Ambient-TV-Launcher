@@ -75,6 +75,7 @@ interface FullSettingsModalProps {
   weather: WeatherState;
   apps: AppItem[];
   activeWallpaper: WallpaperItem;
+  pinnedWallpaper?: WallpaperItem | null;
   onUpdateSettings: (patch: Partial<LauncherSettings>) => void;
   onToggleWeather: () => void;
   onOpenWeatherModal: () => void;
@@ -168,8 +169,17 @@ function renderInlineReleaseMarkdown(text: string): React.ReactNode[] {
   });
 }
 
-function renderFormattedReleaseNotes(notes: string): React.ReactNode {
-  const lines = notes.replace(/\r\n/g, '\n').split('\n');
+function renderFormattedReleaseNotes(
+  notes: string,
+  stripWorkflowFooter = false
+): React.ReactNode {
+  let normalized = notes.replace(/\r\n/g, '\n');
+  if (stripWorkflowFooter) {
+    normalized = normalized
+      .replace(/\n*---+\s*\n+_Ambient TV Launcher[^\n]*_\s*$/i, '')
+      .trim();
+  }
+  const lines = normalized.split('\n');
   const nodes: React.ReactNode[] = [];
 
   lines.forEach((rawLine, idx) => {
@@ -268,6 +278,7 @@ export const FullSettingsModal = forwardRef<
       weather,
       apps,
       activeWallpaper,
+      pinnedWallpaper = null,
       onUpdateSettings,
       onToggleWeather,
       onOpenWeatherModal,
@@ -307,6 +318,8 @@ export const FullSettingsModal = forwardRef<
     const [checkingUpdate, setCheckingUpdate] = useState(false);
     const [updateError, setUpdateError] = useState<string | null>(null);
     const [latestRelease, setLatestRelease] = useState<GithubReleaseInfo | null>(null);
+    const [newerReleases, setNewerReleases] = useState<GithubReleaseInfo[]>([]);
+    const [hasMoreHistoricReleases, setHasMoreHistoricReleases] = useState(false);
     const [installStage, setInstallStage] = useState<
       'idle' | 'downloading' | 'verifying' | 'permission-required' | 'installer-launched'
     >('idle');
@@ -332,7 +345,7 @@ export const FullSettingsModal = forwardRef<
     }> = [
       { id: 'display', label: 'Display', icon: Sliders },
       { id: 'weather', label: 'Weather', icon: CloudSun },
-      { id: 'albums', label: 'Albums', icon: ImageIcon },
+      { id: 'albums', label: 'Background', icon: ImageIcon },
       { id: 'apps', label: 'Apps', icon: Tv },
       { id: 'github', label: 'GitHub', icon: GitBranch },
     ];
@@ -415,51 +428,126 @@ export const FullSettingsModal = forwardRef<
     setDownloadProgress(null);
     setCachedUpdateReady(false);
     setLatestRelease(null);
+    setNewerReleases([]);
+    setHasMoreHistoricReleases(false);
 
-    try {
-      const res = await fetch(`https://api.github.com/repos/${slug}/releases/latest`, {
-        headers: { Accept: 'application/vnd.github+json' },
-      });
-
-      if (res.status === 404) {
-        setUpdateError('No public releases found for this repository yet.');
-        return;
-      }
-      if (!res.ok) {
-        setUpdateError(`GitHub API returned status ${res.status}.`);
-        return;
-      }
-
-      const data = await res.json();
-      const assets = Array.isArray(data.assets) ? data.assets : [];
+    const mapApiRelease = (item: Record<string, unknown>): GithubReleaseInfo => {
+      const assets = Array.isArray(item.assets) ? item.assets : [];
       const apkAsset = assets.find(
         (asset: { name?: string }) =>
-          typeof asset.name === 'string' && asset.name.toLowerCase().endsWith('.apk')
-      );
+          typeof asset?.name === 'string' && asset.name.toLowerCase().endsWith('.apk')
+      ) as { name?: string; browser_download_url?: string; size?: number } | undefined;
 
-      const rawHtmlUrl = String(data.html_url || '');
+      const rawHtmlUrl = String(item.html_url || '');
       const safeHtmlUrl = isSafeHttpsUrl(rawHtmlUrl)
         ? rawHtmlUrl
         : `https://github.com/${slug}/releases`;
-      const rawApkUrl = typeof apkAsset?.browser_download_url === 'string'
-        ? apkAsset.browser_download_url
-        : '';
+      const rawApkUrl =
+        typeof apkAsset?.browser_download_url === 'string'
+          ? apkAsset.browser_download_url
+          : '';
       const safeApkUrl = isSafeGithubReleaseAssetUrl(rawApkUrl) ? rawApkUrl : null;
+      const tagName = String(item.tag_name || 'v0.0.0');
 
-      const tagName = String(data.tag_name || 'v0.0.0');
-      setLatestRelease({
+      return {
         tagName,
         version: tagName.replace(/^v/i, ''),
-        title: String(data.name || tagName),
-        notes: String(data.body || ''),
-        publishedAt: data.published_at
-          ? new Date(data.published_at).toLocaleDateString()
+        title: String(item.name || tagName),
+        notes: String(item.body || ''),
+        publishedAt: item.published_at
+          ? new Date(String(item.published_at)).toLocaleDateString()
           : '',
         htmlUrl: safeHtmlUrl,
         apkUrl: safeApkUrl,
         apkName: apkAsset?.name ?? null,
         apkSizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : undefined,
-      });
+      };
+    };
+
+    try {
+      const perPage = 40;
+      const page1Res = await fetch(
+        `https://api.github.com/repos/${slug}/releases?per_page=${perPage}&page=1`,
+        {
+          headers: { Accept: 'application/vnd.github+json' },
+        }
+      );
+
+      if (page1Res.status === 404) {
+        setUpdateError('No public releases found for this repository yet.');
+        return;
+      }
+      if (!page1Res.ok) {
+        setUpdateError(`GitHub API returned status ${page1Res.status}.`);
+        return;
+      }
+
+      const page1Data = (await page1Res.json()) as Array<Record<string, unknown>>;
+      if (!Array.isArray(page1Data) || page1Data.length === 0) {
+        setUpdateError('No public releases found for this repository yet.');
+        return;
+      }
+
+      let rawReleases = page1Data;
+      const page1Mapped = page1Data
+        .filter((item) => !item.draft && !item.prerelease)
+        .map(mapApiRelease);
+      const oldestPage1 = page1Mapped[page1Mapped.length - 1];
+
+      // Fetch one additional page if the user is >40 releases behind so historic diffs remain complete
+      let truncated = false;
+      if (
+        page1Data.length === perPage &&
+        oldestPage1 &&
+        compareSemver(oldestPage1.version, installedVersion) > 0
+      ) {
+        try {
+          const page2Res = await fetch(
+            `https://api.github.com/repos/${slug}/releases?per_page=${perPage}&page=2`,
+            {
+              headers: { Accept: 'application/vnd.github+json' },
+            }
+          );
+          if (page2Res.ok) {
+            const page2Data = (await page2Res.json()) as Array<Record<string, unknown>>;
+            if (Array.isArray(page2Data) && page2Data.length > 0) {
+              rawReleases = [...page1Data, ...page2Data];
+              const page2Mapped = page2Data
+                .filter((item) => !item.draft && !item.prerelease)
+                .map(mapApiRelease);
+              const oldestPage2 = page2Mapped[page2Mapped.length - 1];
+              if (
+                page2Data.length === perPage &&
+                oldestPage2 &&
+                compareSemver(oldestPage2.version, installedVersion) > 0
+              ) {
+                truncated = true;
+              }
+            }
+          }
+        } catch {
+          // Keep page 1 releases if page 2 fails
+        }
+      }
+
+      const published = rawReleases
+        .filter((item) => !item.draft && !item.prerelease)
+        .map(mapApiRelease)
+        .sort((a, b) => compareSemver(b.version, a.version));
+
+      if (published.length === 0) {
+        setUpdateError('No public releases found for this repository yet.');
+        return;
+      }
+
+      const newest = published[0];
+      const missed = published.filter(
+        (rel) => compareSemver(rel.version, installedVersion) > 0
+      );
+
+      setLatestRelease(newest);
+      setNewerReleases(missed);
+      setHasMoreHistoricReleases(truncated);
     } catch {
       setUpdateError('Could not reach GitHub right now.');
     } finally {
@@ -575,6 +663,11 @@ export const FullSettingsModal = forwardRef<
         }
         releaseRow.push('fs-github-release-link');
         rows.push(releaseRow);
+        if (newerReleases.length > 1) {
+          newerReleases.forEach((_, idx) => {
+            rows.push([`fs-github-ver-${idx}`]);
+          });
+        }
       }
     }
     return rows.filter((row) => row.length > 0);
@@ -585,6 +678,7 @@ export const FullSettingsModal = forwardRef<
     isNativeAndroid,
     onRefreshNativeApps,
     latestRelease,
+    newerReleases,
     installStage,
     installPermGranted,
   ]);
@@ -1273,19 +1367,25 @@ export const FullSettingsModal = forwardRef<
           )}
 
           {tab === 'albums' && (() => {
-            const activeDisplayUrl = resolveWallpaperDisplayUrl(activeWallpaper.imageUrl);
+            const isPinnedMode = settings.slideshowIntervalSec <= 0;
+            const previewWallpaper = isPinnedMode
+              ? pinnedWallpaper ?? activeWallpaper
+              : activeWallpaper;
+            const previewDisplayUrl = resolveWallpaperDisplayUrl(
+              previewWallpaper.imageUrl
+            );
             return (
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center gap-3.5 rounded-2xl border border-white/12 bg-black/40 p-3 sm:flex-nowrap">
                 <div className="aspect-video w-36 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-black/50 sm:w-44">
-                  {activeDisplayUrl ? (
+                  {previewDisplayUrl ? (
                     <img
-                      src={activeDisplayUrl}
-                      alt={activeWallpaper.title}
+                      src={previewDisplayUrl}
+                      alt={previewWallpaper.title}
                       referrerPolicy="no-referrer"
                       style={
-                        activeWallpaper.cropScale
-                          ? { transform: `scale(${activeWallpaper.cropScale})` }
+                        previewWallpaper.cropScale
+                          ? { transform: `scale(${previewWallpaper.cropScale})` }
                           : undefined
                       }
                       className="h-full w-full object-cover"
@@ -1296,18 +1396,18 @@ export const FullSettingsModal = forwardRef<
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-[11px] font-medium text-white/50">
-                    Current Background
+                    {isPinnedMode ? 'Pinned Background' : 'Current Background'}
                   </div>
                   <div className="mt-0.5 truncate text-sm font-medium text-white">
-                    {activeWallpaper.title}
+                    {previewWallpaper.title}
                   </div>
                   <div className="truncate text-xs text-white/60">
-                    {activeWallpaper.creator}
+                    {previewWallpaper.creator}
                   </div>
                   <div className="mt-0.5 truncate text-[11px] text-white/50">
                     Weather:{' '}
                     {getEffectiveWeatherTags(
-                      activeWallpaper,
+                      previewWallpaper,
                       settings.wallpaperWeatherTags
                     )
                       .map((t: WeatherTag) => WEATHER_TAG_LABELS[t])
@@ -1548,7 +1648,7 @@ export const FullSettingsModal = forwardRef<
               {latestRelease && (
                 <div className="rounded-2xl border border-white/15 bg-black/35 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <CheckCircle2
                         size={16}
                         className={
@@ -1560,6 +1660,11 @@ export const FullSettingsModal = forwardRef<
                           ? `Update available · ${latestRelease.tagName}`
                           : `Up to date · ${latestRelease.tagName}`}
                       </span>
+                      {hasNewerVersion && newerReleases.length > 1 && (
+                        <span className="rounded-md border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200 tabular-nums">
+                          {newerReleases.length} updates since v{installedVersion}
+                        </span>
+                      )}
                     </div>
                     {latestRelease.publishedAt && (
                       <span className="text-xs text-white/55">
@@ -1567,20 +1672,6 @@ export const FullSettingsModal = forwardRef<
                       </span>
                     )}
                   </div>
-
-                  {(() => {
-                    const displayTitle = formatReleaseDisplayTitle(
-                      latestRelease.title,
-                      latestRelease.tagName
-                    );
-                    return displayTitle ? (
-                      <div className="mt-2 text-sm font-semibold leading-snug text-white">
-                        {displayTitle}
-                      </div>
-                    ) : null;
-                  })()}
-
-                  {latestRelease.notes && renderFormattedReleaseNotes(latestRelease.notes)}
 
                   {isNativeAndroid &&
                     (installStage === 'downloading' || installStage === 'verifying') && (
@@ -1760,6 +1851,85 @@ export const FullSettingsModal = forwardRef<
                       <ExternalLink size={14} />
                     </a>
                   </div>
+
+                  {newerReleases.length > 1 ? (
+                    <div className="mt-3 space-y-2.5 border-t border-white/10 pt-3">
+                      <div className="text-[11px] font-semibold tracking-wider text-white/55 uppercase">
+                        Changes since v{installedVersion}
+                      </div>
+                      {newerReleases.map((rel, idx) => {
+                        const displayTitle = formatReleaseDisplayTitle(
+                          rel.title,
+                          rel.tagName
+                        );
+                        const controlId = `fs-github-ver-${idx}`;
+                        return (
+                          <div
+                            key={rel.tagName}
+                            className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono text-xs font-semibold text-white">
+                                  {rel.tagName}
+                                </span>
+                                {idx === 0 && (
+                                  <span className="rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-white/90 uppercase">
+                                    Latest
+                                  </span>
+                                )}
+                                {rel.publishedAt && (
+                                  <span className="text-[11px] text-white/50">
+                                    {rel.publishedAt}
+                                  </span>
+                                )}
+                              </div>
+                              <a
+                                ref={setControlRef(controlId)}
+                                href={rel.htmlUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                data-tv-focus={focusedId === controlId ? 'true' : undefined}
+                                onFocus={() => setFocus(controlId)}
+                                onClick={() => setFocus(controlId)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/8 px-2.5 py-1 text-[11px] font-medium text-white/85 hover:bg-white/15"
+                              >
+                                <ExternalLink size={11} />
+                                <span>Notes</span>
+                              </a>
+                            </div>
+                            {displayTitle && (
+                              <div className="mt-1.5 text-xs font-semibold leading-snug text-white/95">
+                                {displayTitle}
+                              </div>
+                            )}
+                            {rel.notes && renderFormattedReleaseNotes(rel.notes, true)}
+                          </div>
+                        );
+                      })}
+                      {hasMoreHistoricReleases && (
+                        <p className="text-[11px] text-white/50">
+                          Showing the 80 most recent releases — open GitHub to browse older builds.
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      {(() => {
+                        const displayTitle = formatReleaseDisplayTitle(
+                          latestRelease.title,
+                          latestRelease.tagName
+                        );
+                        return displayTitle ? (
+                          <div className="mt-3 border-t border-white/10 pt-2.5 text-sm font-semibold leading-snug text-white">
+                            {displayTitle}
+                          </div>
+                        ) : null;
+                      })()}
+
+                      {latestRelease.notes && renderFormattedReleaseNotes(latestRelease.notes)}
+                    </>
+                  )}
                 </div>
               )}
             </div>
