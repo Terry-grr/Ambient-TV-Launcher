@@ -42,6 +42,7 @@ interface NativeWifiNetworkPayload {
 }
 
 interface TvSystemSettingsPlugin {
+  setKeepScreenOn(options: { keepOn: boolean }): Promise<void>;
   openSystemSettings(): Promise<{ target: string }>;
   openBluetoothSettings(): Promise<{ target: string }>;
   openWifiSettings(): Promise<{ target: string }>;
@@ -239,6 +240,15 @@ export interface NativeBluetoothSnapshot {
   enabled: boolean;
   permissionRequired: boolean;
   devices: BluetoothDevice[];
+}
+
+export async function setNativeKeepScreenOn(keepOn: boolean): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    await TvSystemSettings.setKeepScreenOn({ keepOn });
+  } catch {
+    // Ignore flag update errors
+  }
 }
 
 export async function openAndroidSystemSettings(): Promise<SystemSettingsLaunchResult> {

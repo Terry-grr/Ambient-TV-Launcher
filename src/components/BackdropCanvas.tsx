@@ -15,6 +15,7 @@ interface BackdropCanvasProps {
   nextWallpaper?: WallpaperItem | null;
   scrimOpacity: number;
   isAmbient: boolean;
+  isVisible?: boolean;
   animationQuality?: AnimationQuality;
   fastTransition?: boolean;
   onImageError: (wallpaperId: string) => void;
@@ -25,12 +26,16 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
   nextWallpaper = null,
   scrimOpacity,
   isAmbient,
+  isVisible = true,
   animationQuality,
   fastTransition = false,
   onImageError,
 }) => {
   const effectiveQuality: AnimationQuality =
     animationQuality ?? (fastTransition ? 'smooth' : 'polished');
+  // In Ambient Mode, use TV-safe opacity-only fades rather than full-frame scale + transform layers
+  const transitionQuality: AnimationQuality =
+    isAmbient && effectiveQuality !== 'basic' ? 'smooth' : effectiveQuality;
 
   const [baseWallpaper, setBaseWallpaper] = useState<WallpaperItem>(wallpaper);
   const [incomingWallpaper, setIncomingWallpaper] = useState<WallpaperItem | null>(null);
@@ -52,6 +57,7 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
 
   // Self-heal active wallpaper if it references an unhydrated ph-crop:// panorama
   useEffect(() => {
+    if (!isVisible) return;
     if (!isPolyHavenCropRef(wallpaper.imageUrl)) return;
     if (resolveWallpaperDisplayUrl(wallpaper.imageUrl)) return;
     const slug = parsePolyHavenCropSlug(wallpaper.imageUrl);
@@ -68,7 +74,7 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
     return () => {
       active = false;
     };
-  }, [wallpaper.id, wallpaper.imageUrl, cropRevision]);
+  }, [isVisible, wallpaper.id, wallpaper.imageUrl, cropRevision]);
 
   useEffect(() => {
     baseRef.current = baseWallpaper;
@@ -79,7 +85,21 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
     incomingVisibleRef.current = incomingVisible;
   }, [incomingWallpaper, incomingVisible]);
 
+  // Drop active transition & incoming texture layer whenever the launcher moves to background
   useEffect(() => {
+    if (isVisible) return;
+    if (settleTimerRef.current) {
+      window.clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+    setBaseWallpaper(wallpaper);
+    baseRef.current = wallpaper;
+    setIncomingWallpaper(null);
+    setIncomingVisible(false);
+  }, [isVisible, wallpaper]);
+
+  useEffect(() => {
+    if (!isVisible) return;
     if (wallpaper.id === baseRef.current.id && !incomingRef.current) {
       return;
     }
@@ -118,7 +138,7 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
 
     const revealIncoming = () => {
       if (cancelled) return;
-      if (effectiveQuality === 'basic') {
+      if (transitionQuality === 'basic') {
         setBaseWallpaper(wallpaper);
         setIncomingWallpaper(null);
         setIncomingVisible(false);
@@ -128,7 +148,7 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
       setIncomingWallpaper(wallpaper);
       setIncomingVisible(false);
 
-      const settleDelayMs = effectiveQuality === 'smooth' ? 460 : 1020;
+      const settleDelayMs = transitionQuality === 'smooth' ? 460 : 1020;
 
       raf1 = requestAnimationFrame(() => {
         raf2 = requestAnimationFrame(() => {
@@ -164,6 +184,7 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
       cancelled = true;
       loader.onload = null;
       loader.onerror = null;
+      loader.src = '';
       cancelAnimationFrame(raf1);
       cancelAnimationFrame(raf2);
       if (settleTimerRef.current) {
@@ -171,11 +192,12 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
         settleTimerRef.current = null;
       }
     };
-  }, [wallpaper, effectiveQuality, cropRevision]);
+  }, [isVisible, wallpaper, transitionQuality, cropRevision]);
 
-  // Lazy preload strictly the next wallpaper once the current backdrop is settled
+  // Lazy preload strictly the next wallpaper once the current backdrop is settled and visible
   useEffect(() => {
     if (
+      !isVisible ||
       !nextWallpaper ||
       nextWallpaper.id === wallpaper.id ||
       incomingWallpaper !== null
@@ -210,7 +232,7 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
         preload = null;
       }
     };
-  }, [nextWallpaper, wallpaper.id, incomingWallpaper, cropRevision]);
+  }, [isVisible, nextWallpaper, wallpaper.id, incomingWallpaper, cropRevision]);
 
   const baseDisplayUrl = resolveWallpaperDisplayUrl(baseWallpaper.imageUrl);
   const incomingDisplayUrl = incomingWallpaper
@@ -219,7 +241,8 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
 
   const incomingCrop = incomingWallpaper?.cropScale ?? 1;
   const incomingScale =
-    (effectiveQuality === 'polished' || effectiveQuality === 'fluid') &&
+    !isAmbient &&
+    (transitionQuality === 'polished' || transitionQuality === 'fluid') &&
     !incomingVisible
       ? incomingCrop * 1.024
       : incomingCrop;
@@ -227,7 +250,7 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[#07080A]">
       {/* Outgoing / Base Wallpaper Layer (remains at 100% underneath during crossfade) */}
-      {baseDisplayUrl && (
+      {isVisible && baseDisplayUrl && (
         <img
           key={`base-${baseWallpaper.id}`}
           src={baseDisplayUrl}
@@ -243,8 +266,8 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
         />
       )}
 
-      {/* Overlapping Incoming Wallpaper Layer (pre-decoded, smoothly fades 0 -> 1 over base) */}
-      {incomingWallpaper && incomingDisplayUrl && (
+      {/* Overlapping Incoming Wallpaper Layer (opacity-only in Ambient Mode for TV GPU safety) */}
+      {isVisible && incomingWallpaper && incomingDisplayUrl && (
         <img
           key={`in-${incomingWallpaper.id}`}
           src={incomingDisplayUrl}
@@ -255,22 +278,24 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
             transform:
               incomingScale !== 1 ? `scale(${incomingScale})` : undefined,
             transition:
-              effectiveQuality === 'basic'
+              transitionQuality === 'basic'
                 ? 'none'
-                : effectiveQuality === 'smooth'
+                : transitionQuality === 'smooth'
                 ? 'opacity 420ms ease-out'
                 : 'opacity 950ms cubic-bezier(0.22, 1, 0.36, 1), transform 1100ms cubic-bezier(0.16, 1, 0.36, 1)',
           }}
-          className="absolute inset-0 h-full w-full object-cover will-change-[opacity,transform]"
+          className={`absolute inset-0 h-full w-full object-cover ${
+            isAmbient ? 'will-change-[opacity]' : 'will-change-[opacity,transform]'
+          }`}
         />
       )}
 
       {/* Measured Scrim for WCAG AA Contrast on Clock, Weather & Dock */}
       <div
         className={`absolute inset-0 ${
-          effectiveQuality === 'basic'
+          transitionQuality === 'basic'
             ? ''
-            : effectiveQuality === 'smooth'
+            : transitionQuality === 'smooth'
             ? 'transition-opacity duration-300'
             : 'transition-opacity duration-700'
         }`}

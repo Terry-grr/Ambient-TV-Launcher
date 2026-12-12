@@ -281,6 +281,7 @@ if (fs.existsSync(javaPkgDir)) {
   const settingsPluginPath = path.join(javaPkgDir, 'TvSystemSettingsPlugin.java');
   const settingsPluginJava = `package com.ambient.tvlauncher;
 
+import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothClass;
 import android.bluetooth.BluetoothDevice;
@@ -290,6 +291,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.media.tv.TvContract;
 import android.media.tv.TvInputInfo;
@@ -309,6 +311,8 @@ import android.util.Base64;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.WebView;
 import androidx.core.content.ContextCompat;
@@ -366,6 +370,8 @@ import org.json.JSONObject;
     }
 )
 public class TvSystemSettingsPlugin extends Plugin {
+    private static final String PREFS_NAME = "ambient_tv_prefs";
+    private static final String KEY_PREVENT_STOCK_AMBIENT = "prevent_stock_ambient_mode";
 
     private boolean hasBluetoothConnectPermission() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
@@ -497,6 +503,38 @@ public class TvSystemSettingsPlugin extends Plugin {
         fallbackIntent.addFlags(topLevelFlags);
         getContext().startActivity(fallbackIntent);
         return "android.settings.SETTINGS";
+    }
+
+    @PluginMethod
+    public void setKeepScreenOn(PluginCall call) {
+        final boolean keepOn = Boolean.TRUE.equals(call.getBoolean("keepOn", true));
+        try {
+            Context ctx = getContext();
+            if (ctx != null) {
+                SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                prefs.edit().putBoolean(KEY_PREVENT_STOCK_AMBIENT, keepOn).apply();
+            }
+        } catch (Throwable ignored) {
+            // Best-effort SharedPreferences persistence
+        }
+        final Activity activity = getActivity();
+        if (activity != null) {
+            activity.runOnUiThread(() -> {
+                try {
+                    Window window = activity.getWindow();
+                    if (window != null) {
+                        if (keepOn) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // Best-effort flag update
+                }
+            });
+        }
+        call.resolve();
     }
 
     @PluginMethod
@@ -4429,7 +4467,9 @@ public class RetroTvSplashLogoView extends View {
   const mainActivityJava = `package com.ambient.tvlauncher;
 
 import android.app.ActionBar;
+import android.content.ComponentCallbacks2;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -4470,6 +4510,8 @@ import com.getcapacitor.WebViewListener;
 public class MainActivity extends BridgeActivity {
     private static final String LOG_TAG = "AmbientTV";
     private static final String WEBVIEW_CONSOLE_TAG = "AmbientTVWebView";
+    private static final String PREFS_NAME = "ambient_tv_prefs";
+    private static final String KEY_PREVENT_STOCK_AMBIENT = "prevent_stock_ambient_mode";
     private static final int LAUNCHER_BG_COLOR = 0xFF050608;
     private static final long OK_LONG_PRESS_MS = 420L;
     private static final long NATIVE_BOOT_WATCHDOG_MS = 3000L;
@@ -4480,6 +4522,8 @@ public class MainActivity extends BridgeActivity {
     private boolean interceptingBridgeContentView = false;
     private volatile boolean reactReady = false;
     private volatile boolean jsFallbackActive = false;
+    private volatile boolean activityStopped = false;
+    private volatile boolean rendererEvictedInBackground = false;
     private boolean bridgeInitFailed = false;
     private volatile String lastWebViewError = null;
     private volatile long nativeDpadSeq = 0L;
@@ -5076,7 +5120,7 @@ public class MainActivity extends BridgeActivity {
                 wv.setBackgroundColor(LAUNCHER_BG_COLOR);
                 wv.setLayerType(View.LAYER_TYPE_HARDWARE, null);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+                    wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
                 }
                 wv.setFocusable(true);
                 wv.setFocusableInTouchMode(true);
@@ -5153,6 +5197,7 @@ public class MainActivity extends BridgeActivity {
             buildSplashAndWebViewHost();
         }
         applyImmersiveFullscreenMode();
+        applyKeepScreenOnPreference();
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -5183,7 +5228,7 @@ public class MainActivity extends BridgeActivity {
         final WebView wv = getBridge().getWebView();
         wv.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+            wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
         }
         Log.i(LOG_TAG, "Bridge ready in onCreate. appUrl=" + getBridge().getAppUrl());
 
@@ -5234,7 +5279,27 @@ public class MainActivity extends BridgeActivity {
 
             @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-                Log.e(LOG_TAG, "WebView render process gone.");
+                boolean didCrash = detail != null && detail.didCrash();
+                Log.w(LOG_TAG, "WebView render process gone (didCrash=" + didCrash + ", stopped=" + activityStopped + ").");
+                if (activityStopped || !didCrash) {
+                    rendererEvictedInBackground = true;
+                    if (!activityStopped && !isFinishing() && !isDestroyed()) {
+                        runOnUiThread(() -> {
+                            rendererEvictedInBackground = false;
+                            try {
+                                recreate();
+                            } catch (Throwable ex) {
+                                Log.e(LOG_TAG, "Recreate after renderer eviction failed", ex);
+                                lastWebViewError = "WebView renderer closed.";
+                                showNativeHomeFallback(
+                                    "WebView failed to load",
+                                    "The WebView renderer closed unexpectedly. Safe Home kept your launcher running."
+                                );
+                            }
+                        });
+                    }
+                    return true;
+                }
                 lastWebViewError = "WebView renderer process closed unexpectedly.";
                 runOnUiThread(() -> showNativeHomeFallback(
                     "WebView failed to load",
@@ -5247,11 +5312,82 @@ public class MainActivity extends BridgeActivity {
         scheduleBootWatchdog();
     }
 
+    private void applyKeepScreenOnPreference() {
+        try {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            boolean keepOn = prefs.getBoolean(KEY_PREVENT_STOCK_AMBIENT, true);
+            Window window = getWindow();
+            if (window != null) {
+                if (keepOn) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                }
+            }
+        } catch (Throwable ignored) {
+            // Keep screen on preference fallback
+        }
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        activityStopped = false;
+    }
+
     @Override
     public void onResume() {
         super.onResume();
+        activityStopped = false;
+        if (rendererEvictedInBackground) {
+            rendererEvictedInBackground = false;
+            Log.i(LOG_TAG, "Recreating MainActivity after background WebView eviction.");
+            try {
+                recreate();
+                return;
+            } catch (Throwable ex) {
+                Log.e(LOG_TAG, "Recreate on resume failed", ex);
+            }
+        }
         applyImmersiveFullscreenMode();
         ensureWebViewFocus();
+        applyKeepScreenOnPreference();
+    }
+
+    @Override
+    public void onPause() {
+        okHandler.removeCallbacks(okLongPressRunnable);
+        if (pendingDpadFallbackRunnable != null) {
+            okHandler.removeCallbacks(pendingDpadFallbackRunnable);
+        }
+        super.onPause();
+    }
+
+    @Override
+    public void onStop() {
+        activityStopped = true;
+        super.onStop();
+        try {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().clearCache(false);
+            }
+        } catch (Throwable ignored) {
+            // Best-effort in-memory cache trim when backgrounded
+        }
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            try {
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    getBridge().getWebView().clearCache(false);
+                }
+            } catch (Throwable ignored) {
+                // Best-effort memory trim
+            }
+        }
     }
 
     @Override
@@ -5462,20 +5598,11 @@ if (fs.existsSync(resDir)) {
             android:layout_width="168dp"
             android:layout_height="168dp" />
 
-        <ProgressBar
-            android:id="@+id/splash_progress"
-            style="?android:attr/progressBarStyleSmall"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
-            android:layout_marginTop="20dp"
-            android:indeterminate="true"
-            android:indeterminateTint="#FFF8FAFC" />
-
         <TextView
             android:id="@+id/splash_status_text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="18dp"
             android:text="Starting Ambient TV..."
             android:textColor="#99F8FAFC"
             android:textSize="13sp" />

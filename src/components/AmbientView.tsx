@@ -26,11 +26,33 @@ export const AmbientView: React.FC<AmbientViewProps> = ({
   const hideDelayMs = Math.max(1, Math.round(uiHideDelaySec)) * 1000;
 
   useEffect(() => {
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+      return;
+    }
     setShowCreditBox(true);
-    const timer = window.setTimeout(() => {
+    let timer: number | null = window.setTimeout(() => {
       setShowCreditBox(false);
     }, hideDelayMs);
-    return () => window.clearTimeout(timer);
+
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') {
+        if (timer !== null) {
+          window.clearTimeout(timer);
+          timer = null;
+        }
+      } else {
+        setShowCreditBox(true);
+        if (timer !== null) window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          setShowCreditBox(false);
+        }, hideDelayMs);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [revealSignal, tapRevealCount, hideDelayMs]);
 
   const handleReveal = () => {
@@ -50,10 +72,10 @@ export const AmbientView: React.FC<AmbientViewProps> = ({
 
       {/* Top-left: Compact artwork title + creator chip (click or OK opens QR & details modal) */}
       <div
-        className={`relative z-10 flex items-start justify-start transition-all duration-500 ${
+        className={`relative z-10 flex items-start justify-start transition-opacity duration-300 ${
           showCreditBox
-            ? 'translate-y-0 opacity-100'
-            : 'pointer-events-none -translate-y-2 opacity-0'
+            ? 'opacity-100'
+            : 'pointer-events-none opacity-0'
         }`}
       >
         <button
@@ -63,7 +85,7 @@ export const AmbientView: React.FC<AmbientViewProps> = ({
             onOpenQrDetail();
           }}
           aria-label={`Background details and QR link for ${wallpaper.title}`}
-          className="group flex max-w-xs flex-col items-start rounded-xl border border-white/12 bg-[#0B0D12]/55 px-3 py-2 text-left backdrop-blur-md transition-all hover:border-white/30 hover:bg-[#0B0D12]/75 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 active:scale-[0.98] sm:max-w-sm sm:px-3.5 sm:py-2.5"
+          className="group flex max-w-xs flex-col items-start rounded-xl border border-white/14 bg-[#0B0D12]/80 px-3 py-2 text-left transition-colors hover:border-white/30 hover:bg-[#0B0D12]/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 sm:max-w-sm sm:px-3.5 sm:py-2.5"
         >
           <h2 className="font-display w-full truncate text-xs font-medium text-white/95 sm:text-sm">
             {wallpaper.title}
@@ -87,7 +109,7 @@ export const AmbientView: React.FC<AmbientViewProps> = ({
 
       {/* Compact Left / Right Background Cycling Controls */}
       <div
-        className={`pointer-events-none relative z-10 flex items-center justify-between transition-opacity duration-500 ${
+        className={`pointer-events-none relative z-10 flex items-center justify-between transition-opacity duration-300 ${
           showCreditBox ? 'opacity-100' : 'opacity-0'
         }`}
       >
@@ -100,7 +122,7 @@ export const AmbientView: React.FC<AmbientViewProps> = ({
           }}
           tabIndex={showCreditBox ? 0 : -1}
           aria-label="Previous background"
-          className={`flex h-9 w-9 items-center justify-center rounded-full border border-white/12 bg-black/25 text-white/75 backdrop-blur-sm transition-all hover:border-white/30 hover:bg-black/50 hover:text-white active:scale-95 ${
+          className={`flex h-9 w-9 items-center justify-center rounded-full border border-white/14 bg-[#0B0D12]/72 text-white/80 transition-colors hover:border-white/30 hover:bg-[#0B0D12]/90 hover:text-white ${
             showCreditBox ? 'pointer-events-auto' : 'pointer-events-none'
           }`}
         >
@@ -116,7 +138,7 @@ export const AmbientView: React.FC<AmbientViewProps> = ({
           }}
           tabIndex={showCreditBox ? 0 : -1}
           aria-label="Next background"
-          className={`flex h-9 w-9 items-center justify-center rounded-full border border-white/12 bg-black/25 text-white/75 backdrop-blur-sm transition-all hover:border-white/30 hover:bg-black/50 hover:text-white active:scale-95 ${
+          className={`flex h-9 w-9 items-center justify-center rounded-full border border-white/14 bg-[#0B0D12]/72 text-white/80 transition-colors hover:border-white/30 hover:bg-[#0B0D12]/90 hover:text-white ${
             showCreditBox ? 'pointer-events-auto' : 'pointer-events-none'
           }`}
         >
@@ -126,7 +148,7 @@ export const AmbientView: React.FC<AmbientViewProps> = ({
 
       {/* Compact Bottom-center return chevron */}
       <div
-        className={`relative z-10 flex justify-center transition-opacity duration-500 ${
+        className={`relative z-10 flex justify-center transition-opacity duration-300 ${
           showCreditBox ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
       >
@@ -138,7 +160,7 @@ export const AmbientView: React.FC<AmbientViewProps> = ({
           }}
           tabIndex={showCreditBox ? 0 : -1}
           aria-label="Return to default launcher view"
-          className="flex h-9 min-w-[56px] items-center justify-center rounded-full border border-white/12 bg-black/30 px-3 text-white/75 backdrop-blur-sm transition-all hover:border-white/30 hover:bg-black/50 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 active:scale-95"
+          className="flex h-9 min-w-[56px] items-center justify-center rounded-full border border-white/14 bg-[#0B0D12]/75 px-3 text-white/80 transition-colors hover:border-white/30 hover:bg-[#0B0D12]/90 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
         >
           <ChevronDown size={18} />
         </button>

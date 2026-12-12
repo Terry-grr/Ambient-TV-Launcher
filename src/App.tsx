@@ -74,6 +74,7 @@ import {
   QrManageApplyPayload,
   requestNativeBluetoothPermission,
   requestNativeWifiPermission,
+  setNativeKeepScreenOn,
   switchNativeTvInput,
   toggleNativeBluetooth,
 } from './services/systemSettings';
@@ -444,9 +445,21 @@ export default function App() {
   const [webviewVisible, setWebviewVisible] = useState<boolean>(
     () => typeof window === 'undefined' || !window.AmbientHomeGuard
   );
+  const [isPageVisible, setIsPageVisible] = useState<boolean>(() =>
+    typeof document === 'undefined' ? true : document.visibilityState === 'visible'
+  );
   const [tvInputs, setTvInputs] = useState<TvInputDevice[]>(() =>
     isNativeAndroid ? [] : DEFAULT_TV_INPUTS
   );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncVisibility = () => {
+      setIsPageVisible(document.visibilityState === 'visible');
+    };
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => document.removeEventListener('visibilitychange', syncVisibility);
+  }, []);
 
   useEffect(() => {
     window.__notifyAmbientTvReady__?.();
@@ -522,6 +535,10 @@ export default function App() {
       typeof stored.autoStartAmbientMode === 'boolean'
         ? stored.autoStartAmbientMode
         : DEFAULT_SETTINGS.autoStartAmbientMode;
+    const preventStockAmbientMode =
+      typeof stored.preventStockAmbientMode === 'boolean'
+        ? stored.preventStockAmbientMode
+        : DEFAULT_SETTINGS.preventStockAmbientMode;
     const ambientInactivitySec =
       typeof stored.ambientInactivitySec === 'number' &&
       Number.isFinite(stored.ambientInactivitySec)
@@ -549,6 +566,7 @@ export default function App() {
       slideshowIntervalSec,
       pinnedWallpaperId,
       autoStartAmbientMode,
+      preventStockAmbientMode,
       ambientInactivitySec,
       ambientSlideshowIntervalSec,
       ambientUiHideSec,
@@ -603,12 +621,14 @@ export default function App() {
     document.documentElement.dataset.auraIntensity = settings.ferrofluidIntensity;
   }, [settings.ferrofluidIntensity]);
 
-  // Clock
+  // Clock (paused while backgrounded; immediately synced on return)
   const [now, setNow] = useState<Date>(() => new Date());
   useEffect(() => {
+    if (!isPageVisible) return;
+    setNow(new Date());
     const id = window.setInterval(() => setNow(new Date()), 15000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [isPageVisible]);
   const timeText = useMemo(
     () => formatLauncherTime(now, settings.clockFormat),
     [now, settings.clockFormat]
@@ -994,24 +1014,29 @@ export default function App() {
     }
   }, [isNativeAndroid]);
 
-  // Query real Android TV installed apps on mount & resume
+  // Query real Android TV installed apps on mount & only when returning from another app
+  const wasHiddenForAppsRef = useRef<boolean>(false);
+  const lastAppsRefreshAtRef = useRef<number>(0);
   useEffect(() => {
     if (!isNativeAndroid) return;
+    lastAppsRefreshAtRef.current = Date.now();
     void refreshNativeApps();
 
-    const onResume = () => {
-      if (document.visibilityState === 'visible') {
-        void refreshNativeApps();
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') {
+        wasHiddenForAppsRef.current = true;
+        return;
       }
-    };
-    const onFocus = () => {
+      if (!wasHiddenForAppsRef.current) return;
+      wasHiddenForAppsRef.current = false;
+      const nowMs = Date.now();
+      if (nowMs - lastAppsRefreshAtRef.current < 2000) return;
+      lastAppsRefreshAtRef.current = nowMs;
       void refreshNativeApps();
     };
-    document.addEventListener('visibilitychange', onResume);
-    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      document.removeEventListener('visibilitychange', onResume);
-      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [isNativeAndroid, refreshNativeApps]);
 
@@ -1091,23 +1116,21 @@ export default function App() {
     void refreshNativeTvInputs();
     void refreshNativeWifi();
 
+    let wasHiddenInQs = false;
     const onResume = () => {
-      if (document.visibilityState === 'visible') {
-        void refreshNativeBluetooth();
-        void refreshNativeTvInputs();
-        void refreshNativeWifi();
+      if (document.visibilityState !== 'visible') {
+        wasHiddenInQs = true;
+        return;
       }
-    };
-    const onFocus = () => {
+      if (!wasHiddenInQs) return;
+      wasHiddenInQs = false;
       void refreshNativeBluetooth();
       void refreshNativeTvInputs();
       void refreshNativeWifi();
     };
     document.addEventListener('visibilitychange', onResume);
-    window.addEventListener('focus', onFocus);
     return () => {
       document.removeEventListener('visibilitychange', onResume);
-      window.removeEventListener('focus', onFocus);
     };
   }, [
     isNativeAndroid,
@@ -1250,10 +1273,25 @@ export default function App() {
     [settings.customCapFeedUrl]
   );
 
+  const lastWeatherFetchAtRef = useRef<number>(0);
+  const lastWeatherKeyRef = useRef<string>('');
   useEffect(() => {
-    if (!weather.enabled && !settings.syncBackgroundToWeather) return;
-    void refreshWeather(weather.locationMode, weather.manualCity);
+    if ((!weather.enabled && !settings.syncBackgroundToWeather) || !isPageVisible) {
+      return;
+    }
+    const fetchKey = `${weather.locationMode}|${weather.manualCity.name}|${weather.manualCity.latitude}|${weather.manualCity.longitude}|${settings.customCapFeedUrl}`;
+    const nowMs = Date.now();
+    if (
+      lastWeatherKeyRef.current !== fetchKey ||
+      nowMs - lastWeatherFetchAtRef.current >= 1000 * 60 * 15
+    ) {
+      lastWeatherKeyRef.current = fetchKey;
+      lastWeatherFetchAtRef.current = nowMs;
+      void refreshWeather(weather.locationMode, weather.manualCity);
+    }
     const interval = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      lastWeatherFetchAtRef.current = Date.now();
       void refreshWeather(weather.locationMode, weather.manualCity);
     }, 1000 * 60 * 15);
     return () => window.clearInterval(interval);
@@ -1263,6 +1301,7 @@ export default function App() {
     settings.customCapFeedUrl,
     weather.locationMode,
     weather.manualCity,
+    isPageVisible,
     refreshWeather,
   ]);
 
@@ -1419,6 +1458,10 @@ export default function App() {
     }
   }, [activeSlideshowPool, activeWallpaper.id, screen, settings.slideshowIntervalSec]);
 
+  useEffect(() => {
+    void setNativeKeepScreenOn(settings.preventStockAmbientMode);
+  }, [settings.preventStockAmbientMode]);
+
   const handlePrevWallpaper = useCallback(() => {
     if (activeSlideshowPool.length <= 1) return;
     const poolIds = activeSlideshowPool.map((w) => w.id);
@@ -1485,15 +1528,16 @@ export default function App() {
       : settings.slideshowIntervalSec;
 
   useEffect(() => {
-    if (effectiveSlideshowSec <= 0 || activeSlideshowPool.length <= 1) {
+    if (!isPageVisible || effectiveSlideshowSec <= 0 || activeSlideshowPool.length <= 1) {
       return;
     }
-    const timer = window.setInterval(
-      handleNextWallpaper,
-      effectiveSlideshowSec * 1000
-    );
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        handleNextWallpaper();
+      }
+    }, effectiveSlideshowSec * 1000);
     return () => window.clearInterval(timer);
-  }, [effectiveSlideshowSec, activeSlideshowPool.length, handleNextWallpaper]);
+  }, [isPageVisible, effectiveSlideshowSec, activeSlideshowPool.length, handleNextWallpaper]);
 
   // Enter / Exit Ambient Mode (restoring pinned background if Main Auto-Advance is Off)
   const preAmbientWallpaperIdRef = useRef<string | null>(null);
@@ -2989,6 +3033,7 @@ export default function App() {
         nextWallpaper={nextWallpaper}
         scrimOpacity={settings.scrimOpacity}
         isAmbient={screen === 'ambient'}
+        isVisible={isPageVisible}
         animationQuality={animationQuality}
         fastTransition={useLiteMode}
         onImageError={handleBackdropImageError}
@@ -3037,7 +3082,7 @@ export default function App() {
               ref={dockRef}
               className="relative grid w-full grid-cols-5 gap-2 overflow-visible sm:gap-5"
             >
-              {webviewVisible && (
+              {webviewVisible && isPageVisible && (
                 <FerrofluidAura
                   containerRef={dockRef}
                   activeKey={activeHomeKey}
@@ -3321,6 +3366,7 @@ export default function App() {
           activeWallpaperId={activeWallpaper.id}
           slideshowIntervalSec={settings.slideshowIntervalSec}
           autoStartAmbientMode={settings.autoStartAmbientMode}
+          preventStockAmbientMode={settings.preventStockAmbientMode}
           ambientInactivitySec={settings.ambientInactivitySec}
           ambientSlideshowIntervalSec={settings.ambientSlideshowIntervalSec}
           ambientUiHideSec={settings.ambientUiHideSec}
@@ -3755,6 +3801,12 @@ export default function App() {
             setSettings((s) => ({
               ...s,
               autoStartAmbientMode: !s.autoStartAmbientMode,
+            }))
+          }
+          onTogglePreventStockAmbient={() =>
+            setSettings((s) => ({
+              ...s,
+              preventStockAmbientMode: !s.preventStockAmbientMode,
             }))
           }
           onChangeAmbientInactivity={(sec) =>

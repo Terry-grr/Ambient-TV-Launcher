@@ -88,6 +88,7 @@ interface AlbumPickerModalProps {
   activeWallpaperId: string;
   slideshowIntervalSec: number;
   autoStartAmbientMode: boolean;
+  preventStockAmbientMode: boolean;
   ambientInactivitySec: number;
   ambientSlideshowIntervalSec: number;
   ambientUiHideSec: number;
@@ -133,6 +134,7 @@ interface AlbumPickerModalProps {
   onRemoveCustomUrl: (id: string) => void;
   onChangeSlideshowInterval: (sec: number) => void;
   onToggleAutoStartAmbient: () => void;
+  onTogglePreventStockAmbient: () => void;
   onChangeAmbientInactivity: (sec: number) => void;
   onChangeAmbientSlideshowInterval: (sec: number) => void;
   onChangeAmbientUiHide: (sec: number) => void;
@@ -183,6 +185,7 @@ export const AlbumPickerModal = forwardRef<
       activeWallpaperId,
       slideshowIntervalSec,
       autoStartAmbientMode,
+      preventStockAmbientMode,
       ambientInactivitySec,
       ambientSlideshowIntervalSec,
       ambientUiHideSec,
@@ -218,6 +221,7 @@ export const AlbumPickerModal = forwardRef<
       onRemoveCustomUrl,
       onChangeSlideshowInterval,
       onToggleAutoStartAmbient,
+      onTogglePreventStockAmbient,
       onChangeAmbientInactivity,
       onChangeAmbientSlideshowInterval,
       onChangeAmbientUiHide,
@@ -1036,6 +1040,7 @@ export const AlbumPickerModal = forwardRef<
         'ap-interval-240',
       ]);
       rows.push(['ap-ambient-autostart']);
+      rows.push(['ap-ambient-prevent-stock']);
       rows.push([
         'ap-ambient-rate-0',
         'ap-ambient-rate-10',
@@ -2197,9 +2202,36 @@ export const AlbumPickerModal = forwardRef<
                   </button>
                 </div>
 
-                <p className="rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs leading-relaxed text-white/65">
-                  TV setup note: Turn off Android TV / Google’s built-in Screen Saver in System Settings so the TV does not override this Ambient Screen Saver.
-                </p>
+                {/* Prevent Stock Google Ambient Mode */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold text-white sm:text-sm">
+                      Prevent Stock Google Ambient Mode
+                    </div>
+                    <p className="mt-0.5 text-xs text-white/60">
+                      {preventStockAmbientMode
+                        ? 'Keep screen on is active · Prevents Android TV / Google screen saver and sleep while launcher is open'
+                        : 'Keep screen on flag disabled · Default Android TV idle screensaver and sleep behavior applies'}
+                    </p>
+                  </div>
+                  <button
+                    ref={setControlRef('ap-ambient-prevent-stock')}
+                    type="button"
+                    data-tv-focus={focusedId === 'ap-ambient-prevent-stock' ? 'true' : undefined}
+                    onFocus={() => setFocus('ap-ambient-prevent-stock')}
+                    onClick={() => {
+                      setFocus('ap-ambient-prevent-stock');
+                      onTogglePreventStockAmbient();
+                    }}
+                    className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-xl px-4 text-xs font-semibold transition-colors ${
+                      preventStockAmbientMode
+                        ? 'bg-white text-[#07080A]'
+                        : 'border border-white/15 bg-white/8 text-white hover:bg-white/15'
+                    }`}
+                  >
+                    {preventStockAmbientMode ? 'Prevent Stock On' : 'Prevent Stock Off'}
+                  </button>
+                </div>
 
                 {/* Ambient Mode Slide Change Rate */}
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">

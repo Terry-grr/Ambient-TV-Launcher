@@ -224,6 +224,7 @@ export interface LauncherSettings {
   showTouchRemote: boolean;
   customCapFeedUrl?: string;
   lockedWallpaperIds: string[];
+  preventStockAmbientMode: boolean;
 }
 
 export type ModalOverlay =
