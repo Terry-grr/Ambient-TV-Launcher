@@ -1,4 +1,3 @@
-import seedCatalogRaw from '../data/seedCatalog.json';
 import { CURATED_WALLPAPERS } from '../data/defaults';
 import { CuratedCategory, WallpaperItem, WeatherTag } from '../types/launcher';
 import { isSafeHttpUrl, sanitizeWallpaperImageUrl } from '../utils/urlValidation';
@@ -20,25 +19,78 @@ import {
 const REMOTE_CACHE_KEY = 'ambient_tv_remote_catalog_v2';
 const PURGED_LINKS_KEY = 'ambient_tv_purged_links_v1';
 
-export const SEED_CURATED_WALLPAPERS: WallpaperItem[] = (
-  seedCatalogRaw as WallpaperItem[]
-).map((item) => ({
-  ...item,
-  sourceType: 'curated',
-  weatherTags:
-    item.weatherTags && item.weatherTags.length > 0 ? item.weatherTags : ['none'],
-}));
+let seedCuratedWallpapersCache: WallpaperItem[] = [];
+let seedCatalogLoadPromise: Promise<WallpaperItem[]> | null = null;
 
-const BUILTIN_CURATED_IDS = new Set<string>([
-  ...CURATED_WALLPAPERS.map((item) => item.id),
-  ...SEED_CURATED_WALLPAPERS.map((item) => item.id),
-]);
+const BUILTIN_CURATED_IDS = new Set<string>(
+  CURATED_WALLPAPERS.map((item) => item.id)
+);
+
+export async function ensureSeedCatalogLoaded(): Promise<WallpaperItem[]> {
+  if (seedCuratedWallpapersCache.length > 0) {
+    return loadMergedCuratedCatalog();
+  }
+  if (!seedCatalogLoadPromise) {
+    seedCatalogLoadPromise = import('../data/seedCatalog.json')
+      .then((mod): WallpaperItem[] => {
+        const raw = (mod?.default ?? mod) as WallpaperItem[];
+        const list: WallpaperItem[] = Array.isArray(raw)
+          ? raw.map((item) => ({
+              ...item,
+              sourceType: 'curated' as const,
+              weatherTags:
+                item.weatherTags && item.weatherTags.length > 0
+                  ? (item.weatherTags as WeatherTag[])
+                  : (['none'] as WeatherTag[]),
+            }))
+          : [];
+        seedCuratedWallpapersCache = list;
+        for (const item of list) {
+          if (item?.id) BUILTIN_CURATED_IDS.add(item.id);
+        }
+        return list;
+      })
+      .catch((): WallpaperItem[] => []);
+  }
+  await seedCatalogLoadPromise;
+  return loadMergedCuratedCatalog();
+}
 
 export function isBuiltinCuratedWallpaperId(id: string): boolean {
   return BUILTIN_CURATED_IDS.has(id);
 }
 
+let pendingRemoteCacheWrite: WallpaperItem[] | null = null;
+let remoteCacheWriteTimer: number | null = null;
+
+function flushRemoteCacheWrite(): void {
+  if (remoteCacheWriteTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(remoteCacheWriteTimer);
+    remoteCacheWriteTimer = null;
+  }
+  if (!pendingRemoteCacheWrite) return;
+  const items = pendingRemoteCacheWrite;
+  pendingRemoteCacheWrite = null;
+  try {
+    const remoteOnly = items.filter((w) => w?.id && !BUILTIN_CURATED_IDS.has(w.id));
+    if (remoteOnly.length === 0) {
+      localStorage.removeItem(REMOTE_CACHE_KEY);
+    } else {
+      localStorage.setItem(REMOTE_CACHE_KEY, JSON.stringify(remoteOnly.slice(-420)));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushRemoteCacheWrite);
+}
+
 function readRemoteCacheItems(): WallpaperItem[] {
+  if (pendingRemoteCacheWrite) {
+    return pendingRemoteCacheWrite;
+  }
   try {
     const raw = localStorage.getItem(REMOTE_CACHE_KEY);
     if (!raw) return [];
@@ -61,16 +113,15 @@ function readRemoteCacheItems(): WallpaperItem[] {
 }
 
 function writeRemoteCacheItems(items: WallpaperItem[]): void {
-  try {
-    const remoteOnly = items.filter((w) => w?.id && !BUILTIN_CURATED_IDS.has(w.id));
-    if (remoteOnly.length === 0) {
-      localStorage.removeItem(REMOTE_CACHE_KEY);
-    } else {
-      localStorage.setItem(REMOTE_CACHE_KEY, JSON.stringify(remoteOnly.slice(-420)));
-    }
-  } catch {
-    // Ignore storage quota errors
+  pendingRemoteCacheWrite = items;
+  if (typeof window === 'undefined') {
+    flushRemoteCacheWrite();
+    return;
   }
+  if (remoteCacheWriteTimer !== null) {
+    window.clearTimeout(remoteCacheWriteTimer);
+  }
+  remoteCacheWriteTimer = window.setTimeout(flushRemoteCacheWrite, 220);
 }
 
 function readPurgedLinks(): WallpaperItem[] {
@@ -230,7 +281,7 @@ export function loadMergedCuratedCatalog(): WallpaperItem[] {
   const seen = new Set<string>();
   const merged: WallpaperItem[] = [];
 
-  for (const item of [...CURATED_WALLPAPERS, ...SEED_CURATED_WALLPAPERS, ...cached]) {
+  for (const item of [...CURATED_WALLPAPERS, ...seedCuratedWallpapersCache, ...cached]) {
     if (!item?.id || !item?.imageUrl) continue;
     const safeImage = sanitizeWallpaperImageUrl(item.imageUrl);
     if (
@@ -569,8 +620,10 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const categoryPullCursor: Record<string, number> = {};
 
 export async function refreshOpenArchiveCatalog(
-  targetCategory?: CuratedCategory
+  targetCategory?: CuratedCategory,
+  stepDelayMs = 650
 ): Promise<WallpaperItem[]> {
+  await ensureSeedCatalogLoaded();
   const cursorKey = targetCategory ?? 'all';
   const prevStep = categoryPullCursor[cursorKey] ?? 0;
   const step = prevStep;
@@ -630,7 +683,7 @@ export async function refreshOpenArchiveCatalog(
     const batch = await fetchWmSearch(q, cat, offset);
     wmItems.push(...batch);
     if (i < selectedWmTargets.length - 1) {
-      await wait(650);
+      await wait(stepDelayMs);
     }
   }
 

@@ -56,7 +56,8 @@ import {
   parseGithubRepoSlug,
 } from '../utils/urlValidation';
 import {
-  resolveWallpaperDisplayUrl,
+  resolveWallpaperThumbnailUrl,
+  subscribeLocalPhotos,
   subscribePolyHavenCrops,
 } from '../utils/albumStorage';
 import { QrPasteModal } from './QrPasteModal';
@@ -296,9 +297,16 @@ export const FullSettingsModal = forwardRef<
     const installedVersion = import.meta.env.VITE_APP_VERSION || '0.0.1';
     const [, setCropRevision] = useState(0);
     useEffect(() => {
-      return subscribePolyHavenCrops(() => {
+      const unsubCrops = subscribePolyHavenCrops(() => {
         setCropRevision((n) => n + 1);
       });
+      const unsubLocal = subscribeLocalPhotos(() => {
+        setCropRevision((n) => n + 1);
+      });
+      return () => {
+        unsubCrops();
+        unsubLocal();
+      };
     }, []);
 
     const [focusedId, setFocusedId] = useState<string>(() => `fs-tab-${tab}`);
@@ -1371,7 +1379,7 @@ export const FullSettingsModal = forwardRef<
             const previewWallpaper = isPinnedMode
               ? pinnedWallpaper ?? activeWallpaper
               : activeWallpaper;
-            const previewDisplayUrl = resolveWallpaperDisplayUrl(
+            const previewDisplayUrl = resolveWallpaperThumbnailUrl(
               previewWallpaper.imageUrl
             );
             return (

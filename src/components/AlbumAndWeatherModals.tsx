@@ -11,7 +11,6 @@ import {
   Check,
   ChevronDown,
   CloudSun,
-  ExternalLink,
   FolderOpen,
   Image as ImageIcon,
   ImagePlus,
@@ -57,7 +56,8 @@ import {
   getAlbumPoolKey,
   LocalAlbumUploadMeta,
   normalizeAlbumName,
-  resolveWallpaperDisplayUrl,
+  resolveWallpaperThumbnailUrl,
+  subscribeLocalPhotos,
   subscribePolyHavenCrops,
 } from '../utils/albumStorage';
 import {
@@ -66,7 +66,9 @@ import {
   isTextInputElement,
 } from '../utils/tvTextInput';
 import { isSafeHttpUrl } from '../utils/urlValidation';
-import { QrCodeSvg } from './QrCodeSvg';
+import { resolveScaledRuntimeProfile } from '../utils/deviceTier';
+import { QrDetailModal } from './QrDetailModal';
+import { StockAmbientInfoModal } from './StockAmbientInfoModal';
 import { QrImageSearchModal } from './QrImageSearchModal';
 import { QrManageLibraryModal } from './QrManageLibraryModal';
 import {
@@ -76,6 +78,8 @@ import {
 import { QrPasteModal } from './QrPasteModal';
 import { QrPhotoUploadModal } from './QrPhotoUploadModal';
 import { QrManageApplyPayload } from '../services/systemSettings';
+
+export { QrDetailModal };
 
 export interface AlbumPickerHandle {
   moveFocus: (dir: 'up' | 'down' | 'left' | 'right') => boolean;
@@ -248,9 +252,16 @@ export const AlbumPickerModal = forwardRef<
 
     const [, setCropRevision] = useState(0);
     useEffect(() => {
-      return subscribePolyHavenCrops(() => {
+      const unsubCrops = subscribePolyHavenCrops(() => {
         setCropRevision((n) => n + 1);
       });
+      const unsubLocal = subscribeLocalPhotos(() => {
+        setCropRevision((n) => n + 1);
+      });
+      return () => {
+        unsubCrops();
+        unsubLocal();
+      };
     }, []);
 
     const [sectionTab, setSectionTab] = useState<AlbumSectionTab>('images');
@@ -391,6 +402,13 @@ export const AlbumPickerModal = forwardRef<
     const searchQrBtnRef = useRef<HTMLButtonElement | null>(null);
     const managePhoneQrBtnRef = useRef<HTMLButtonElement | null>(null);
     const searchTokenRef = useRef(0);
+    const searchAbortRef = useRef<AbortController | null>(null);
+    useEffect(() => {
+      return () => {
+        searchAbortRef.current?.abort();
+        searchAbortRef.current = null;
+      };
+    }, []);
 
     const focusCardById = useCallback(
       (cardId: string) => {
@@ -484,8 +502,10 @@ export const AlbumPickerModal = forwardRef<
       setSearchError('Select at least one image source above before searching.');
       return;
     }
+    searchAbortRef.current?.abort();
     if (isSearchQueryBlocked(q)) {
       searchTokenRef.current += 1;
+      searchAbortRef.current = null;
       preserveScrollTopRef.current = bodyRef.current?.scrollTop ?? null;
       setActiveSearchQuery(q);
       setActiveSearchSources(sourcesToUse);
@@ -504,6 +524,12 @@ export const AlbumPickerModal = forwardRef<
       return;
     }
     const reqId = ++searchTokenRef.current;
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    const probeConcurrency = resolveScaledRuntimeProfile(
+      'smooth',
+      Boolean(isNativeAndroid)
+    ).searchProbeConcurrency;
     preserveScrollTopRef.current = bodyRef.current?.scrollTop ?? null;
     setActiveSearchQuery(q);
     setActiveSearchSources(sourcesToUse);
@@ -518,8 +544,11 @@ export const AlbumPickerModal = forwardRef<
     setBrokenSearchIds({});
 
     try {
-      const res = await searchWidescreenPublicImages(q, 1, sourcesToUse);
-      if (reqId !== searchTokenRef.current) return;
+      const res = await searchWidescreenPublicImages(q, 1, sourcesToUse, {
+        signal: controller.signal,
+        probeConcurrency,
+      });
+      if (reqId !== searchTokenRef.current || controller.signal.aborted) return;
       preserveScrollTopRef.current = bodyRef.current?.scrollTop ?? null;
       setSearchResults(res.results);
       setSearchPage(1);
@@ -539,7 +568,7 @@ export const AlbumPickerModal = forwardRef<
         );
       }
     } catch {
-      if (reqId !== searchTokenRef.current) return;
+      if (reqId !== searchTokenRef.current || controller.signal.aborted) return;
       setSearchResults([]);
       setHasMoreSearchResults(false);
       setSearchError('Search failed. Check your connection and try again.');
@@ -550,21 +579,31 @@ export const AlbumPickerModal = forwardRef<
         setSearchingImages(false);
       }
     }
-  }, [searchQuery, selectedSearchSources]);
+  }, [searchQuery, selectedSearchSources, isNativeAndroid]);
 
   const loadMoreSearchResults = useCallback(async () => {
     const q = activeSearchQuery.trim();
     if (!q || searchingImages || searchingMore || !hasMoreSearchResults || activeSearchSources.length === 0) return;
 
+    searchAbortRef.current?.abort();
     const reqId = ++searchTokenRef.current;
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    const probeConcurrency = resolveScaledRuntimeProfile(
+      'smooth',
+      Boolean(isNativeAndroid)
+    ).searchProbeConcurrency;
     const nextPage = searchPage + 1;
     preserveScrollTopRef.current = bodyRef.current?.scrollTop ?? null;
     setSearchingMore(true);
     setSearchError(null);
 
     try {
-      const res = await searchWidescreenPublicImages(q, nextPage, activeSearchSources);
-      if (reqId !== searchTokenRef.current) return;
+      const res = await searchWidescreenPublicImages(q, nextPage, activeSearchSources, {
+        signal: controller.signal,
+        probeConcurrency,
+      });
+      if (reqId !== searchTokenRef.current || controller.signal.aborted) return;
 
       const current = searchResultsRef.current;
       const existingUrls = new Set(current.map((item) => item.imageUrl));
@@ -601,7 +640,7 @@ export const AlbumPickerModal = forwardRef<
         );
       }
     } catch {
-      if (reqId !== searchTokenRef.current) return;
+      if (reqId !== searchTokenRef.current || controller.signal.aborted) return;
       preserveScrollTopRef.current =
         bodyRef.current?.scrollTop ?? preserveScrollTopRef.current;
       setSearchError('Could not load more results right now. Check your connection and try again.');
@@ -612,7 +651,7 @@ export const AlbumPickerModal = forwardRef<
         setSearchingMore(false);
       }
     }
-  }, [activeSearchQuery, activeSearchSources, searchingImages, searchingMore, hasMoreSearchResults, searchPage, setFocus]);
+  }, [activeSearchQuery, activeSearchSources, searchingImages, searchingMore, hasMoreSearchResults, searchPage, setFocus, isNativeAndroid]);
 
   const toggleSearchResult = useCallback((id: string) => {
     setSelectedSearchIds((prev) => ({
@@ -1892,7 +1931,7 @@ export const AlbumPickerModal = forwardRef<
                         >
                           <div className="relative aspect-video w-full overflow-hidden bg-black/50">
                             {(() => {
-                              const resolvedCardUrl = resolveWallpaperDisplayUrl(item.imageUrl);
+                              const resolvedCardUrl = resolveWallpaperThumbnailUrl(item.imageUrl);
                               if (isBroken) {
                                 return (
                                   <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-gradient-to-br from-[#161c28] to-[#0a0d13] p-3 text-center text-white/55">
@@ -3499,8 +3538,8 @@ export const AlbumPickerModal = forwardRef<
                     <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                       {searchResults.map((item) => {
                         const ticked = Boolean(selectedSearchIds[item.id]);
-                        const resolvedPreview = resolveWallpaperDisplayUrl(item.previewUrl);
-                        const resolvedFull = resolveWallpaperDisplayUrl(item.imageUrl);
+                        const resolvedPreview = resolveWallpaperThumbnailUrl(item.previewUrl);
+                        const resolvedFull = resolveWallpaperThumbnailUrl(item.imageUrl);
                         const useFallbackSrc =
                           Boolean(fallbackPreviewIds[item.id]) &&
                           Boolean(resolvedFull) &&
@@ -3957,7 +3996,7 @@ export const AlbumPickerModal = forwardRef<
               <div className="w-full shrink-0 overflow-hidden rounded-2xl border border-white/15 bg-black/50 sm:w-48">
                 <div className="aspect-video w-full overflow-hidden">
                   {(() => {
-                    const editingDisplayUrl = resolveWallpaperDisplayUrl(editingWallpaper.imageUrl);
+                    const editingDisplayUrl = resolveWallpaperThumbnailUrl(editingWallpaper.imageUrl);
                     return editingDisplayUrl ? (
                       <img
                         src={editingDisplayUrl}
@@ -4339,108 +4378,16 @@ export const AlbumPickerModal = forwardRef<
       )}
 
       {showStockAmbientInfoModal && (
-        <div
-          onClick={() => {
+        <StockAmbientInfoModal
+          closeBtnRef={stockAmbientInfoCloseRef}
+          onClose={() => {
             setShowStockAmbientInfoModal(false);
             setFocus('ap-ambient-prevent-stock-info');
             requestAnimationFrame(() =>
               stockAmbientInfoBtnRef.current?.focus({ preventScroll: true })
             );
           }}
-          className="fixed inset-0 z-[65] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
-          role="dialog"
-          aria-modal="true"
-          aria-label="About Stock Ambient Mode and System Screensaver"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="tv-surface flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/20 bg-[#10141E]/96 shadow-2xl backdrop-blur-2xl"
-          >
-            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-5 py-3.5">
-              <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                <Info size={17} className="shrink-0 text-white/85" />
-                <h3 className="font-display truncate text-base font-semibold text-white">
-                  System Screensaver &amp; Ambient Mode
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowStockAmbientInfoModal(false);
-                  setFocus('ap-ambient-prevent-stock-info');
-                  requestAnimationFrame(() =>
-                    stockAmbientInfoBtnRef.current?.focus({ preventScroll: true })
-                  );
-                }}
-                aria-label="Close System Screensaver Info"
-                className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-4 text-xs leading-relaxed text-white/75">
-              <div>
-                <h4 className="font-semibold text-white">Why it still starts after long idle</h4>
-                <p className="mt-1">
-                  This toggle keeps the screen awake only while Ambient TV Launcher stays active in
-                  the foreground. Android TV&apos;s built-in screensaver service is not disabled,
-                  so after extended inactivity or once OS power saving puts the launcher to sleep,
-                  the default screensaver can still launch.
-                </p>
-              </div>
-
-              <div className="border-t border-white/10 pt-3">
-                <h4 className="font-semibold text-white">
-                  Why the stock Ambient Mode menu doesn&apos;t work
-                </h4>
-                <p className="mt-1">
-                  Android TV&apos;s Settings &rarr; Ambient Mode menu is hardwired to internal
-                  services and Google-signed system permissions inside Google&apos;s stock launcher.
-                  A third-party launcher cannot impersonate that package or its signature, so
-                  disabling the stock launcher via ADB leaves the system Ambient Mode menu unable to
-                  open or load albums.
-                </p>
-              </div>
-
-              <div className="border-t border-white/10 pt-3">
-                <h4 className="font-semibold text-white">Built-in system &amp; ADB options</h4>
-                <p className="mt-1">
-                  Android TV runs system-wide screensavers through its{' '}
-                  <span className="font-medium text-white">DreamService</span> framework. To update
-                  Google&apos;s Backdrop albums on an ADB setup, configure them from the Google Home
-                  app on your phone or temporarily re-enable the stock launcher with ADB, apply
-                  your choices, and disable it again. To disable the default screensaver globally or
-                  switch providers, update{' '}
-                  <span className="font-mono text-[11px] text-white/90">screensaver_enabled</span>{' '}
-                  or{' '}
-                  <span className="font-mono text-[11px] text-white/90">
-                    screensaver_components
-                  </span>{' '}
-                  over ADB.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex shrink-0 justify-end border-t border-white/10 px-5 py-3">
-              <button
-                ref={stockAmbientInfoCloseRef}
-                type="button"
-                data-autofocus="true"
-                onClick={() => {
-                  setShowStockAmbientInfoModal(false);
-                  setFocus('ap-ambient-prevent-stock-info');
-                  requestAnimationFrame(() =>
-                    stockAmbientInfoBtnRef.current?.focus({ preventScroll: true })
-                  );
-                }}
-                className="min-h-[38px] shrink-0 whitespace-nowrap rounded-xl bg-white px-5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
-              >
-                Close
-              </button>
-            </div>
-          </div>
-        </div>
+        />
       )}
       {showRestoreModal && (
         <div
@@ -4618,7 +4565,7 @@ export const AlbumPickerModal = forwardRef<
                     >
                       <div className="relative aspect-video w-full overflow-hidden bg-black/50">
                         {(() => {
-                          const resolvedRestoreUrl = resolveWallpaperDisplayUrl(item.imageUrl);
+                          const resolvedRestoreUrl = resolveWallpaperThumbnailUrl(item.imageUrl);
                           return !isBroken && resolvedRestoreUrl ? (
                             <img
                               src={resolvedRestoreUrl}
@@ -4680,64 +4627,3 @@ export const AlbumPickerModal = forwardRef<
 );
 
 AlbumPickerModal.displayName = 'AlbumPickerModal';
-
-interface QrDetailModalProps {
-  wallpaper: WallpaperItem;
-  onClose: () => void;
-}
-
-export const QrDetailModal: React.FC<QrDetailModalProps> = ({
-  wallpaper,
-  onClose,
-}) => {
-  const isHttp = isSafeHttpUrl(wallpaper.sourceUrl);
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-md"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Background Artwork Details"
-    >
-      <div className="tv-surface max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-2xl border border-white/15 bg-[#10131C]/95 p-4 text-center shadow-2xl backdrop-blur-2xl sm:rounded-3xl">
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-xs font-medium text-white/55">Artwork Details</span>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close artwork details"
-            className="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl text-white/70 hover:bg-white/10 hover:text-white"
-          >
-            <X size={18} />
-          </button>
-        </div>
-        <div className="mx-auto mt-1.5 flex justify-center">
-          <QrCodeSvg value={wallpaper.sourceUrl} size={172} />
-        </div>
-        <h3 className="font-display mt-3 text-lg font-semibold text-white">
-          {wallpaper.title}
-        </h3>
-        {(wallpaper.creator || wallpaper.album) && (
-          <p className="mt-1 text-sm text-white/70">
-            {wallpaper.creator}
-            {wallpaper.album
-              ? `${wallpaper.creator ? ' · ' : ''}Album: ${wallpaper.album}`
-              : ''}
-          </p>
-        )}
-        <p className="mt-1.5 break-all text-xs text-white/45">{wallpaper.sourceUrl}</p>
-        {isHttp && (
-          <a
-            href={wallpaper.sourceUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="mt-3 inline-flex min-h-[38px] items-center justify-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
-          >
-            <span>Open Source Page</span>
-            <ExternalLink size={14} />
-          </a>
-        )}
-      </div>
-    </div>
-  );
-};

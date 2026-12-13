@@ -39,12 +39,22 @@ import {
   loadLocalAlbumWallpapers,
   LocalAlbumUploadMeta,
   normalizeAlbumName,
+  releaseUnusedFullResUrls,
   removeLocalAlbumPhoto,
   resolveWallpaperDisplayUrl,
   sanitizeWallpaperText,
   saveLocalAlbumFiles,
+  setFullResLruLimit,
   updateLocalAlbumMetadata,
 } from './utils/albumStorage';
+import { resolveScaledRuntimeProfile } from './utils/deviceTier';
+import {
+  getActiveDialog,
+  getDialogFocusables,
+  getDialogFocusedElement,
+  moveDialogFocus,
+  setDialogFocusedElement,
+} from './utils/tvDialogFocus';
 import {
   fetchFourHourForecast,
   mapWeatherToTag,
@@ -52,6 +62,7 @@ import {
 } from './services/weatherService';
 import {
   clearDeviceImageCaches,
+  ensureSeedCatalogLoaded,
   filterWallpapersByWeather,
   getEffectiveWeatherTags,
   getPurgedRemoteCatalogItems,
@@ -109,6 +120,7 @@ import {
 import { BackdropCanvas } from './components/BackdropCanvas';
 import { FerrofluidAura } from './components/FerrofluidAura';
 import { AppTile } from './components/AppTile';
+import { LauncherClock } from './components/LauncherClock';
 import { WeatherWidget } from './components/WeatherWidget';
 import { AmbientView } from './components/AmbientView';
 import {
@@ -144,6 +156,7 @@ const STORAGE_KEYS = {
   settings: 'ambient_tv_settings_v1',
   customUrls: 'ambient_tv_custom_urls_v1',
   activeWallpaperId: 'ambient_tv_active_wallpaper_v1',
+  activeWallpaperSnapshot: 'ambient_tv_active_wallpaper_snapshot_v1',
   weatherPrefs: 'ambient_tv_weather_prefs_v1',
 };
 
@@ -157,23 +170,6 @@ function readJsonStorage<T>(key: string, fallback: T): T {
   }
 }
 
-function formatLauncherTime(date: Date, format: '12h' | '24h'): string {
-  if (format === '24h') {
-    return date.toLocaleTimeString([], {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    });
-  }
-  return date
-    .toLocaleTimeString([], {
-      hour: 'numeric',
-      minute: '2-digit',
-      hour12: true,
-    })
-    .toLowerCase();
-}
-
 function shuffleIds(ids: string[], avoidFirstId?: string): string[] {
   const arr = [...ids];
   for (let i = arr.length - 1; i > 0; i--) {
@@ -185,230 +181,6 @@ function shuffleIds(ids: string[], avoidFirstId?: string): string[] {
     [arr[0], arr[swapIdx]] = [arr[swapIdx], arr[0]];
   }
   return arr;
-}
-
-function getActiveDialog(): HTMLElement | null {
-  const candidates = Array.from(
-    document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')
-  ).filter((el) => {
-    if (el.hasAttribute('hidden')) return false;
-    const style = window.getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden') return false;
-    if (el.getClientRects().length === 0) return false;
-    return true;
-  });
-  if (candidates.length === 0) return null;
-  let topDialog = candidates[candidates.length - 1];
-  let topZ =
-    Number.parseInt(window.getComputedStyle(topDialog).zIndex || '0', 10) || 0;
-  for (let i = 0; i < candidates.length - 1; i++) {
-    const cand = candidates[i];
-    const z =
-      Number.parseInt(window.getComputedStyle(cand).zIndex || '0', 10) || 0;
-    if (z > topZ) {
-      topZ = z;
-      topDialog = cand;
-    }
-  }
-  return topDialog;
-}
-
-function getDialogFocusables(dialog: HTMLElement): HTMLElement[] {
-  const candidates = Array.from(
-    dialog.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), a[href], input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([type="hidden"]):not([disabled])'
-    )
-  );
-  return candidates.filter((el) => {
-    if (el.getAttribute('aria-hidden') === 'true') return false;
-    if (el.closest('[hidden], [aria-hidden="true"]')) return false;
-    if (el.getClientRects().length === 0) return false;
-    const style = window.getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden') return false;
-    return true;
-  });
-}
-
-function setDialogFocusedElement(
-  dialog: HTMLElement,
-  el: HTMLElement | null
-): void {
-  dialog
-    .querySelectorAll<HTMLElement>('[data-tv-focus="true"]')
-    .forEach((prev) => {
-      if (prev !== el) {
-        delete prev.dataset.tvFocus;
-      }
-    });
-  if (!el) return;
-  el.dataset.tvFocus = 'true';
-  if (isTextInputElement(el) && el.dataset.tvTextEditing !== 'true') {
-    armTextInputBorderOnly(el);
-  }
-  el.focus({ preventScroll: true });
-}
-
-function getDialogFocusedElement(
-  dialog: HTMLElement,
-  focusables: HTMLElement[]
-): HTMLElement | null {
-  const reactManaged = dialog.dataset.reactFocusManaged === 'true';
-  if (reactManaged) {
-    const tracked = dialog.querySelector<HTMLElement>('[data-tv-focus="true"]');
-    if (tracked && focusables.includes(tracked)) {
-      return tracked;
-    }
-  }
-  const active = document.activeElement as HTMLElement | null;
-  if (active && dialog.contains(active) && focusables.includes(active)) {
-    if (!reactManaged && active.dataset.tvFocus !== 'true') {
-      dialog
-        .querySelectorAll<HTMLElement>('[data-tv-focus="true"]')
-        .forEach((prev) => delete prev.dataset.tvFocus);
-      active.dataset.tvFocus = 'true';
-    }
-    return active;
-  }
-  const tracked = dialog.querySelector<HTMLElement>('[data-tv-focus="true"]');
-  if (tracked && focusables.includes(tracked)) {
-    return tracked;
-  }
-  return null;
-}
-
-function moveDialogFocus(
-  dir: 'up' | 'down' | 'left' | 'right',
-  instantScroll: boolean
-): boolean {
-  const dialog = getActiveDialog();
-  if (!dialog) return false;
-  const focusables = getDialogFocusables(dialog);
-  if (focusables.length === 0) return false;
-
-  const active = getDialogFocusedElement(dialog, focusables);
-  if (!active) {
-    const preferred =
-      focusables.find((el) => el.dataset.autofocus === 'true') ??
-      focusables.find((el) => !el.getAttribute('aria-label')?.startsWith('Close')) ??
-      focusables[0];
-    setDialogFocusedElement(dialog, preferred);
-    preferred.scrollIntoView({
-      block: 'nearest',
-      inline: 'nearest',
-      behavior: instantScroll ? 'auto' : 'smooth',
-    });
-    return true;
-  }
-
-  if (
-    active instanceof HTMLInputElement &&
-    active.type === 'range' &&
-    (dir === 'left' || dir === 'right')
-  ) {
-    const min = Number(active.min || '0');
-    const max = Number(active.max || '100');
-    const step = Math.max(1, Number(active.step || '5'));
-    const cur = Number(active.value);
-    const next =
-      dir === 'left' ? Math.max(min, cur - step) : Math.min(max, cur + step);
-    if (next !== cur) {
-      const nativeSetter = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        'value'
-      )?.set;
-      nativeSetter?.call(active, String(next));
-      active.dispatchEvent(new Event('input', { bubbles: true }));
-      active.dispatchEvent(new Event('change', { bubbles: true }));
-      return true;
-    }
-  }
-
-  const curRect = active.getBoundingClientRect();
-  const cx = curRect.left + curRect.width / 2;
-  const cy = curRect.top + curRect.height / 2;
-
-  const validCandidates: Array<{
-    el: HTMLElement;
-    primary: number;
-    cross: number;
-  }> = [];
-
-  for (const cand of focusables) {
-    if (cand === active) continue;
-    const r = cand.getBoundingClientRect();
-    const candCx = r.left + r.width / 2;
-    const candCy = r.top + r.height / 2;
-
-    let valid = false;
-    let primary = 0;
-    let cross = 0;
-
-    if (dir === 'right') {
-      valid = candCx > cx;
-      primary = candCx - cx;
-      cross = Math.abs(candCy - cy);
-    } else if (dir === 'left') {
-      valid = candCx < cx;
-      primary = cx - candCx;
-      cross = Math.abs(candCy - cy);
-    } else if (dir === 'down') {
-      valid = candCy > cy;
-      primary = candCy - cy;
-      cross = Math.abs(candCx - cx);
-    } else {
-      valid = candCy < cy;
-      primary = cy - candCy;
-      cross = Math.abs(candCx - cx);
-    }
-
-    if (valid) {
-      validCandidates.push({ el: cand, primary, cross });
-    }
-  }
-
-  let bestEl: HTMLElement | null = null;
-  let bestScore = Number.POSITIVE_INFINITY;
-
-  for (const c of validCandidates) {
-    const score = c.primary * 1.0 + c.cross * 2.2;
-    if (score < bestScore) {
-      bestScore = score;
-      bestEl = c.el;
-    }
-  }
-
-  if (bestEl) {
-    setDialogFocusedElement(dialog, bestEl);
-    bestEl.scrollIntoView({
-      block: 'nearest',
-      inline: 'nearest',
-      behavior: instantScroll ? 'auto' : 'smooth',
-    });
-    return true;
-  }
-
-  // Fallback sequential stepping so navigation never stalls
-  const curIdx = focusables.indexOf(active);
-  if (curIdx !== -1) {
-    let nextIdx = curIdx;
-    if (dir === 'down' || dir === 'right') {
-      nextIdx = (curIdx + 1) % focusables.length;
-    } else {
-      nextIdx = (curIdx - 1 + focusables.length) % focusables.length;
-    }
-    const nextEl = focusables[nextIdx];
-    if (nextEl && nextEl !== active) {
-      setDialogFocusedElement(dialog, nextEl);
-      nextEl.scrollIntoView({
-        block: 'nearest',
-        inline: 'nearest',
-        behavior: instantScroll ? 'auto' : 'smooth',
-      });
-      return true;
-    }
-  }
-
-  return false;
 }
 
 export default function App() {
@@ -607,6 +379,15 @@ export default function App() {
       animationQuality !== 'fluid' &&
       animationQuality !== 'spotlight');
 
+  const runtimeProfile = useMemo(
+    () => resolveScaledRuntimeProfile(animationQuality, isNativeAndroid),
+    [animationQuality, isNativeAndroid]
+  );
+
+  useEffect(() => {
+    setFullResLruLimit(runtimeProfile.fullResLruLimit);
+  }, [runtimeProfile.fullResLruLimit]);
+
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('tv-anim-basic', animationQuality === 'basic');
@@ -620,19 +401,6 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.auraIntensity = settings.ferrofluidIntensity;
   }, [settings.ferrofluidIntensity]);
-
-  // Clock (paused while backgrounded; immediately synced on return)
-  const [now, setNow] = useState<Date>(() => new Date());
-  useEffect(() => {
-    if (!isPageVisible) return;
-    setNow(new Date());
-    const id = window.setInterval(() => setNow(new Date()), 15000);
-    return () => window.clearInterval(id);
-  }, [isPageVisible]);
-  const timeText = useMemo(
-    () => formatLauncherTime(now, settings.clockFormat),
-    [now, settings.clockFormat]
-  );
 
   // Wallpapers & Albums
   const [curatedWallpapers, setCuratedWallpapers] = useState<WallpaperItem[]>(() =>
@@ -664,6 +432,15 @@ export default function App() {
       return true;
     })
   );
+  const [activeWallpaperSnapshot] = useState<WallpaperItem | null>(() => {
+    const snap = readJsonStorage<WallpaperItem | null>(
+      STORAGE_KEYS.activeWallpaperSnapshot,
+      null
+    );
+    if (!snap?.id || !snap?.imageUrl) return null;
+    if (isPolyHavenSphereRenderUrl(snap.imageUrl)) return null;
+    return snap;
+  });
   const [activeWallpaperId, setActiveWallpaperId] = useState<string>(() => {
     const stored = readJsonStorage<string | null>(STORAGE_KEYS.activeWallpaperId, null);
     if (stored) return stored;
@@ -672,33 +449,37 @@ export default function App() {
   });
   const [brokenImageIds, setBrokenImageIds] = useState<Record<string, boolean>>({});
 
-  // Load local album blobs and cropped panorama blobs from IndexedDB on mount
+  // Load seed catalog chunk, local album metadata/thumbs, and cropped panorama index after first paint
   useEffect(() => {
     let active = true;
     void loadLocalAlbumWallpapers().then((loaded) => {
       if (active) setLocalWallpapers(loaded);
     });
-    void hydratePolyHavenCrops().then(async () => {
-      if (!active) return;
-      const missingSlugs: string[] = [];
-      const seen = new Set<string>();
-      for (const item of [...curatedWallpapers, ...customUrlWallpapers]) {
-        if (
-          isPolyHavenCropRef(item.imageUrl) &&
-          !resolveWallpaperDisplayUrl(item.imageUrl)
-        ) {
-          const slug = parsePolyHavenCropSlug(item.imageUrl);
-          if (slug && !seen.has(slug)) {
-            seen.add(slug);
-            missingSlugs.push(slug);
+    void Promise.all([ensureSeedCatalogLoaded(), hydratePolyHavenCrops()]).then(
+      async ([mergedSeedCatalog]) => {
+        if (!active) return;
+        setCuratedWallpapers(mergedSeedCatalog);
+        setPurgedRemoteItems(getPurgedRemoteCatalogItems());
+        const missingSlugs: string[] = [];
+        const seen = new Set<string>();
+        for (const item of [...mergedSeedCatalog, ...customUrlWallpapers]) {
+          if (
+            isPolyHavenCropRef(item.imageUrl) &&
+            !resolveWallpaperDisplayUrl(item.imageUrl)
+          ) {
+            const slug = parsePolyHavenCropSlug(item.imageUrl);
+            if (slug && !seen.has(slug)) {
+              seen.add(slug);
+              missingSlugs.push(slug);
+            }
           }
         }
+        for (const slug of missingSlugs.slice(0, 4)) {
+          if (!active) break;
+          await ensurePolyHavenCropResolved(slug);
+        }
       }
-      for (const slug of missingSlugs.slice(0, 4)) {
-        if (!active) break;
-        await ensurePolyHavenCropResolved(slug);
-      }
-    });
+    );
     return () => {
       active = false;
     };
@@ -741,16 +522,22 @@ export default function App() {
     purgedRemoteItems,
   ]);
 
-  const handleRefreshCatalog = useCallback(async (category?: CuratedCategory) => {
-    setRefreshingCatalog(true);
-    try {
-      const updated = await refreshOpenArchiveCatalog(category);
-      setCuratedWallpapers(updated);
-      setPurgedRemoteItems(getPurgedRemoteCatalogItems());
-    } finally {
-      setRefreshingCatalog(false);
-    }
-  }, []);
+  const handleRefreshCatalog = useCallback(
+    async (category?: CuratedCategory) => {
+      setRefreshingCatalog(true);
+      try {
+        const updated = await refreshOpenArchiveCatalog(
+          category,
+          runtimeProfile.catalogRefreshDelayMs
+        );
+        setCuratedWallpapers(updated);
+        setPurgedRemoteItems(getPurgedRemoteCatalogItems());
+      } finally {
+        setRefreshingCatalog(false);
+      }
+    },
+    [runtimeProfile.catalogRefreshDelayMs]
+  );
 
   const handleToggleImageWeatherTag = useCallback(
     (wallpaperId: string, clickedTag: WeatherTag) => {
@@ -985,34 +772,50 @@ export default function App() {
     [activeWallpaperId, settings.pinnedWallpaperId]
   );
 
-  const refreshNativeApps = useCallback(async () => {
-    if (!isNativeAndroid || nativeRefreshInFlightRef.current) return;
-    nativeRefreshInFlightRef.current = true;
-    setNativeAppsLoading(true);
-    setNativeAppsError(null);
-    const savedOrder = readJsonStorage<string[]>(STORAGE_KEYS.packageOrder, []);
-    try {
-      const installed = await fetchNativeInstalledApps(savedOrder);
-      if (installed) {
-        setApps(installed);
-        setHomeFocusIndex((i) =>
-          installed.length === 0 ? 0 : Math.min(i, Math.min(4, installed.length - 1))
+  const appsSignatureRef = useRef<string | null>(null);
+  const refreshNativeApps = useCallback(
+    async (forceFull = false) => {
+      if (!isNativeAndroid || nativeRefreshInFlightRef.current) return;
+      nativeRefreshInFlightRef.current = true;
+      setNativeAppsLoading(true);
+      setNativeAppsError(null);
+      const savedOrder = readJsonStorage<string[]>(STORAGE_KEYS.packageOrder, []);
+      try {
+        const result = await fetchNativeInstalledApps(
+          savedOrder,
+          forceFull ? undefined : appsSignatureRef.current ?? undefined
         );
-        setDrawerFocusIndex((i) =>
-          installed.length === 0 ? 0 : Math.min(i, installed.length - 1)
+        if (result) {
+          if (result.signature) {
+            appsSignatureRef.current = result.signature;
+          }
+          if (!result.unchanged) {
+            setApps(result.apps);
+            setHomeFocusIndex((i) =>
+              result.apps.length === 0
+                ? 0
+                : Math.min(i, Math.min(4, result.apps.length - 1))
+            );
+            setDrawerFocusIndex((i) =>
+              result.apps.length === 0
+                ? 0
+                : Math.min(i, result.apps.length - 1)
+            );
+          }
+        }
+      } catch (err) {
+        setNativeAppsError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to query installed Android TV packages.'
         );
+      } finally {
+        nativeRefreshInFlightRef.current = false;
+        setNativeAppsLoading(false);
       }
-    } catch (err) {
-      setNativeAppsError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to query installed Android TV packages.'
-      );
-    } finally {
-      nativeRefreshInFlightRef.current = false;
-      setNativeAppsLoading(false);
-    }
-  }, [isNativeAndroid]);
+    },
+    [isNativeAndroid]
+  );
 
   // Query real Android TV installed apps on mount & only when returning from another app
   const wasHiddenForAppsRef = useRef<boolean>(false);
@@ -1154,8 +957,25 @@ export default function App() {
     localStorage.setItem(STORAGE_KEYS.apps, JSON.stringify(apps));
   }, [apps, isNativeAndroid]);
 
+  const latestSettingsRef = useRef(settings);
+  latestSettingsRef.current = settings;
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
+    const writeNow = () => {
+      try {
+        localStorage.setItem(
+          STORAGE_KEYS.settings,
+          JSON.stringify(latestSettingsRef.current)
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    };
+    const timer = window.setTimeout(writeNow, 220);
+    window.addEventListener('pagehide', writeNow);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', writeNow);
+    };
   }, [settings]);
 
   useEffect(() => {
@@ -1363,10 +1183,37 @@ export default function App() {
   const activeWallpaper = useMemo(() => {
     return (
       allWallpapers.find((w) => w.id === activeWallpaperId) ??
+      (activeWallpaperSnapshot?.id === activeWallpaperId
+        ? activeWallpaperSnapshot
+        : null) ??
       activeSlideshowPool[0] ??
       CURATED_WALLPAPERS[0]
     );
-  }, [allWallpapers, activeSlideshowPool, activeWallpaperId]);
+  }, [
+    allWallpapers,
+    activeSlideshowPool,
+    activeWallpaperId,
+    activeWallpaperSnapshot,
+  ]);
+
+  useEffect(() => {
+    const resolved = allWallpapers.find((w) => w.id === activeWallpaperId);
+    if (!resolved) return;
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.activeWallpaperSnapshot,
+        JSON.stringify(resolved)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [allWallpapers, activeWallpaperId]);
+
+  useEffect(() => {
+    if (!isPageVisible) {
+      releaseUnusedFullResUrls(activeWallpaper ? [activeWallpaper.imageUrl] : []);
+    }
+  }, [isPageVisible, activeWallpaper]);
 
   const pinnedWallpaper = useMemo(() => {
     if (settings.pinnedWallpaperId) {
@@ -3036,6 +2883,8 @@ export default function App() {
         isVisible={isPageVisible}
         animationQuality={animationQuality}
         fastTransition={useLiteMode}
+        preloadDelayMs={runtimeProfile.preloadNextDelayMs}
+        allowPreDecode={runtimeProfile.allowImagePreDecode}
         onImageError={handleBackdropImageError}
       />
 
@@ -3046,9 +2895,11 @@ export default function App() {
           <header className="flex items-start justify-between gap-4">
             <div className="flex flex-col items-start">
               {settings.showClock && (
-                <div className="font-display text-3xl font-light tracking-tight text-white tabular-nums sm:text-5xl">
-                  {timeText}
-                </div>
+                <LauncherClock
+                  format={settings.clockFormat}
+                  isPageVisible={isPageVisible}
+                  className="font-display text-3xl font-light tracking-tight text-white tabular-nums sm:text-5xl"
+                />
               )}
               <button
                 type="button"
@@ -3175,7 +3026,8 @@ export default function App() {
             focusedIndex={drawerFocusIndex}
             movingAppId={movingAppId}
             showClock={settings.showClock}
-            timeText={timeText}
+            clockFormat={settings.clockFormat}
+            isPageVisible={isPageVisible}
             weather={weather}
             ferrofluidIntensity={settings.ferrofluidIntensity}
             animationQuality={animationQuality}
@@ -3975,7 +3827,7 @@ export default function App() {
           isNativeAndroid={isNativeAndroid}
           nativeAppsError={nativeAppsError}
           nativeAppsLoading={nativeAppsLoading}
-          onRefreshNativeApps={() => void refreshNativeApps()}
+          onRefreshNativeApps={() => void refreshNativeApps(true)}
           onClose={() => setModal(null)}
         />
       )}

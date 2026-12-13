@@ -1,14 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimationQuality, WallpaperItem } from '../types/launcher';
 import {
+  ensureLocalPhotoResolved,
   ensurePolyHavenCropResolved,
+  isFullResLocalWallpaperLoaded,
   resolveWallpaperDisplayUrl,
+  subscribeLocalPhotos,
   subscribePolyHavenCrops,
 } from '../utils/albumStorage';
 import {
   isPolyHavenCropRef,
   parsePolyHavenCropSlug,
 } from '../utils/equirectCrop';
+import { parseLocalPhotoId } from '../utils/albumStorage';
 
 interface BackdropCanvasProps {
   wallpaper: WallpaperItem;
@@ -18,6 +22,8 @@ interface BackdropCanvasProps {
   isVisible?: boolean;
   animationQuality?: AnimationQuality;
   fastTransition?: boolean;
+  preloadDelayMs?: number;
+  allowPreDecode?: boolean;
   onImageError: (wallpaperId: string) => void;
 }
 
@@ -29,6 +35,8 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
   isVisible = true,
   animationQuality,
   fastTransition = false,
+  preloadDelayMs = 280,
+  allowPreDecode = true,
   onImageError,
 }) => {
   const effectiveQuality: AnimationQuality =
@@ -50,16 +58,37 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
   onImageErrorRef.current = onImageError;
 
   useEffect(() => {
-    return subscribePolyHavenCrops(() => {
+    const unsubCrops = subscribePolyHavenCrops(() => {
       setCropRevision((n) => n + 1);
     });
+    const unsubLocal = subscribeLocalPhotos(() => {
+      setCropRevision((n) => n + 1);
+    });
+    return () => {
+      unsubCrops();
+      unsubLocal();
+    };
   }, []);
 
-  // Self-heal active wallpaper if it references an unhydrated ph-crop:// panorama
+  // Self-heal active wallpaper if it references an unhydrated ph-crop:// or local-photo:// entry
   useEffect(() => {
     if (!isVisible) return;
+    if (isFullResLocalWallpaperLoaded(wallpaper.imageUrl)) return;
+
+    const localId = parseLocalPhotoId(wallpaper.imageUrl);
+    if (localId) {
+      let active = true;
+      void ensureLocalPhotoResolved(localId).then((resolved) => {
+        if (active && !resolved) {
+          onImageErrorRef.current(wallpaper.id);
+        }
+      });
+      return () => {
+        active = false;
+      };
+    }
+
     if (!isPolyHavenCropRef(wallpaper.imageUrl)) return;
-    if (resolveWallpaperDisplayUrl(wallpaper.imageUrl)) return;
     const slug = parsePolyHavenCropSlug(wallpaper.imageUrl);
     if (!slug) {
       onImageErrorRef.current(wallpaper.id);
@@ -166,7 +195,7 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
 
     loader.onload = () => {
       if (cancelled) return;
-      if (typeof loader.decode === 'function') {
+      if (allowPreDecode && typeof loader.decode === 'function') {
         loader.decode().then(revealIncoming, revealIncoming);
       } else {
         revealIncoming();
@@ -192,7 +221,7 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
         settleTimerRef.current = null;
       }
     };
-  }, [isVisible, wallpaper, transitionQuality, cropRevision]);
+  }, [isVisible, wallpaper, transitionQuality, cropRevision, allowPreDecode]);
 
   // Lazy preload strictly the next wallpaper once the current backdrop is settled and visible
   useEffect(() => {
@@ -204,25 +233,30 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
     ) {
       return;
     }
-    const nextDisplayUrl = resolveWallpaperDisplayUrl(nextWallpaper.imageUrl);
-    if (!nextDisplayUrl) {
-      if (isPolyHavenCropRef(nextWallpaper.imageUrl)) {
-        const slug = parsePolyHavenCropSlug(nextWallpaper.imageUrl);
-        if (slug) {
-          void ensurePolyHavenCropResolved(slug);
-        }
-      }
-      return;
-    }
+
     let cancelled = false;
     let preload: HTMLImageElement | null = null;
     const timer = window.setTimeout(() => {
       if (cancelled) return;
+      const nextLocalId = parseLocalPhotoId(nextWallpaper.imageUrl);
+      if (nextLocalId && !isFullResLocalWallpaperLoaded(nextWallpaper.imageUrl)) {
+        void ensureLocalPhotoResolved(nextLocalId);
+        return;
+      }
+      if (isPolyHavenCropRef(nextWallpaper.imageUrl) && !isFullResLocalWallpaperLoaded(nextWallpaper.imageUrl)) {
+        const slug = parsePolyHavenCropSlug(nextWallpaper.imageUrl);
+        if (slug) {
+          void ensurePolyHavenCropResolved(slug);
+        }
+        return;
+      }
+      const nextDisplayUrl = resolveWallpaperDisplayUrl(nextWallpaper.imageUrl);
+      if (!nextDisplayUrl) return;
       preload = new Image();
       preload.referrerPolicy = 'no-referrer';
       preload.decoding = 'async';
       preload.src = nextDisplayUrl;
-    }, 250);
+    }, preloadDelayMs);
 
     return () => {
       cancelled = true;
@@ -232,7 +266,7 @@ export const BackdropCanvas: React.FC<BackdropCanvasProps> = ({
         preload = null;
       }
     };
-  }, [isVisible, nextWallpaper, wallpaper.id, incomingWallpaper, cropRevision]);
+  }, [isVisible, nextWallpaper, wallpaper.id, incomingWallpaper, cropRevision, preloadDelayMs]);
 
   const baseDisplayUrl = resolveWallpaperDisplayUrl(baseWallpaper.imageUrl);
   const incomingDisplayUrl = incomingWallpaper

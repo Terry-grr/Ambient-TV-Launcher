@@ -8,6 +8,7 @@ import {
 } from '../types/launcher';
 import { AppTile } from './AppTile';
 import { FerrofluidAura } from './FerrofluidAura';
+import { LauncherClock } from './LauncherClock';
 import { WeatherWidget } from './WeatherWidget';
 
 interface AppsDrawerProps {
@@ -15,7 +16,8 @@ interface AppsDrawerProps {
   focusedIndex: number;
   movingAppId: string | null;
   showClock: boolean;
-  timeText: string;
+  clockFormat: '12h' | '24h';
+  isPageVisible?: boolean;
   weather: WeatherState;
   ferrofluidIntensity: FerrofluidIntensity;
   animationQuality?: AnimationQuality;
@@ -33,7 +35,8 @@ export const AppsDrawer: React.FC<AppsDrawerProps> = ({
   focusedIndex,
   movingAppId,
   showClock,
-  timeText,
+  clockFormat,
+  isPageVisible = true,
   weather,
   ferrofluidIntensity,
   animationQuality,
@@ -86,9 +89,11 @@ export const AppsDrawer: React.FC<AppsDrawerProps> = ({
       <header className="flex items-start justify-between gap-4">
         <div className="min-w-0 pt-1">
           {showClock && (
-            <div className="font-display text-2xl font-light tracking-tight text-white tabular-nums sm:text-4xl">
-              {timeText}
-            </div>
+            <LauncherClock
+              format={clockFormat}
+              isPageVisible={isPageVisible}
+              className="font-display text-2xl font-light tracking-tight text-white tabular-nums sm:text-4xl"
+            />
           )}
           <p className={`${showClock ? 'mt-1' : ''} text-xs text-white/60`}>
             All Apps · Hold OK to open app options

@@ -60,6 +60,49 @@ export interface SearchImagesResponse {
   failedSources: SearchArchiveName[];
 }
 
+export interface SearchWidescreenOptions {
+  signal?: AbortSignal;
+  probeConcurrency?: number;
+}
+
+function createAbortError(): Error {
+  if (typeof DOMException !== 'undefined') {
+    return new DOMException('Search aborted', 'AbortError');
+  }
+  const err = new Error('Search aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+}
+
+async function runWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+  signal?: AbortSignal
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const safeLimit = Math.max(1, Math.min(limit, items.length));
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+
+  const runners = Array.from({ length: safeLimit }, async () => {
+    while (nextIdx < items.length) {
+      throwIfAborted(signal);
+      const current = nextIdx++;
+      results[current] = await worker(items[current], current);
+    }
+  });
+
+  await Promise.all(runners);
+  return results;
+}
+
 /**
  * Ensures landscape orientation and >= 720 visible vertical pixels (1280x720 HD+)
  * when scaled with object-cover to a 16:9 TV screen.
@@ -129,8 +172,15 @@ export function normalizePermissiveLicense(rawLicense: string): string | null {
   return null;
 }
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = 9500): Promise<unknown> {
+async function fetchJsonWithTimeout(
+  url: string,
+  timeoutMs = 9500,
+  signal?: AbortSignal
+): Promise<unknown> {
+  throwIfAborted(signal);
   const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  signal?.addEventListener('abort', onParentAbort, { once: true });
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, { signal: controller.signal });
@@ -140,29 +190,34 @@ async function fetchJsonWithTimeout(url: string, timeoutMs = 9500): Promise<unkn
     return await res.json();
   } finally {
     window.clearTimeout(timer);
+    signal?.removeEventListener('abort', onParentAbort);
   }
 }
 
 function probeImageDimensions(
   url: string,
-  timeoutMs = 5500
+  timeoutMs = 5500,
+  signal?: AbortSignal
 ): Promise<{ width: number; height: number } | null> {
   return new Promise((resolve) => {
-    if (typeof Image === 'undefined') {
+    if (typeof Image === 'undefined' || signal?.aborted) {
       resolve(null);
       return;
     }
     let settled = false;
     const img = new Image();
     img.referrerPolicy = 'no-referrer';
+    const onAbort = () => done(null);
     const done = (dims: { width: number; height: number } | null) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       img.onload = null;
       img.onerror = null;
       resolve(dims);
     };
+    signal?.addEventListener('abort', onAbort, { once: true });
     const timer = window.setTimeout(() => done(null), timeoutMs);
     img.onload = () => {
       const w = img.naturalWidth;
@@ -183,7 +238,8 @@ async function queryWikimediaArchive(
   sourceLabel: SearchArchiveName,
   idPrefix: string,
   page = 1,
-  limit = 28
+  limit = 28,
+  signal?: AbortSignal
 ): Promise<SearchImageResult[]> {
   const offset = Math.max(0, page - 1) * limit;
   const params = new URLSearchParams({
@@ -201,7 +257,9 @@ async function queryWikimediaArchive(
   });
 
   const data = (await fetchJsonWithTimeout(
-    `https://commons.wikimedia.org/w/api.php?${params.toString()}`
+    `https://commons.wikimedia.org/w/api.php?${params.toString()}`,
+    9500,
+    signal
   )) as {
     query?: {
       pages?: Record<
@@ -327,17 +385,26 @@ async function queryWikimediaArchive(
   return out;
 }
 
-async function searchWikimediaCommons(query: string, page = 1): Promise<SearchImageResult[]> {
+async function searchWikimediaCommons(
+  query: string,
+  page = 1,
+  signal?: AbortSignal
+): Promise<SearchImageResult[]> {
   return queryWikimediaArchive(
     `${buildWikimediaSafeSearchTerms(query)} filetype:bitmap filew:>1279`,
     'Wikimedia Commons',
     'wm',
     page,
-    28
+    28,
+    signal
   );
 }
 
-async function searchOpenverse(query: string, page = 1): Promise<SearchImageResult[]> {
+async function searchOpenverse(
+  query: string,
+  page = 1,
+  signal?: AbortSignal
+): Promise<SearchImageResult[]> {
   const params = new URLSearchParams({
     q: query,
     size: 'large',
@@ -348,7 +415,9 @@ async function searchOpenverse(query: string, page = 1): Promise<SearchImageResu
   });
 
   const data = (await fetchJsonWithTimeout(
-    `https://api.openverse.org/v1/images/?${params.toString()}`
+    `https://api.openverse.org/v1/images/?${params.toString()}`,
+    9500,
+    signal
   )) as {
     results?: Array<{
       id?: string;
@@ -433,13 +502,19 @@ async function searchOpenverse(query: string, page = 1): Promise<SearchImageResu
   return out;
 }
 
-async function searchClevelandMuseum(query: string, page = 1): Promise<SearchImageResult[]> {
+async function searchClevelandMuseum(
+  query: string,
+  page = 1,
+  signal?: AbortSignal
+): Promise<SearchImageResult[]> {
   const limit = 32;
   const skip = Math.max(0, page - 1) * limit;
   const res = (await fetchJsonWithTimeout(
     `https://openaccess-api.clevelandart.org/api/artworks/?has_image=1&cc0=1&q=${encodeURIComponent(
       query
-    )}&skip=${skip}&limit=${limit}`
+    )}&skip=${skip}&limit=${limit}`,
+    9500,
+    signal
   )) as {
     data?: Array<{
       id: number | string;
@@ -530,14 +605,16 @@ async function searchClevelandMuseum(query: string, page = 1): Promise<SearchIma
 
 async function searchArtInstituteChicagoFallback(
   query: string,
-  page = 1
+  page = 1,
+  signal?: AbortSignal
 ): Promise<SearchImageResult[]> {
   const results = await queryWikimediaArchive(
     `"Art Institute of Chicago" ${buildWikimediaSafeSearchTerms(query)} filetype:bitmap filew:>1279`,
     'Art Institute of Chicago',
     'artic-wm',
     page,
-    24
+    24,
+    signal
   );
   return results.filter(
     (item) =>
@@ -547,7 +624,11 @@ async function searchArtInstituteChicagoFallback(
   );
 }
 
-async function searchArtInstituteChicago(query: string, page = 1): Promise<SearchImageResult[]> {
+async function searchArtInstituteChicago(
+  query: string,
+  page = 1,
+  signal?: AbortSignal
+): Promise<SearchImageResult[]> {
   const params = new URLSearchParams({
     q: query,
     page: String(Math.max(1, page)),
@@ -559,7 +640,8 @@ async function searchArtInstituteChicago(query: string, page = 1): Promise<Searc
   try {
     const data = (await fetchJsonWithTimeout(
       `https://api.artic.edu/api/v1/artworks/search?${params.toString()}`,
-      5500
+      5500,
+      signal
     )) as {
       config?: { iiif_url?: string };
       data?: Array<{
@@ -629,24 +711,32 @@ async function searchArtInstituteChicago(query: string, page = 1): Promise<Searc
 
     if (out.length > 0) {
       // Verify IIIF preview endpoint actually loads in <img> (artic.edu blocks hotlinks via Cloudflare/CORP)
-      const firstDims = await probeImageDimensions(out[0].previewUrl, 3000);
+      const firstDims = await probeImageDimensions(out[0].previewUrl, 3000, signal);
       if (firstDims && firstDims.width > 0) {
         return out;
       }
     }
   } catch {
+    throwIfAborted(signal);
     // Fall through to Wikimedia Art Institute public-domain collection
   }
 
-  return await searchArtInstituteChicagoFallback(query, page);
+  return await searchArtInstituteChicagoFallback(query, page, signal);
 }
 
-async function searchNasaImages(query: string, page = 1): Promise<SearchImageResult[]> {
+async function searchNasaImages(
+  query: string,
+  page = 1,
+  signal?: AbortSignal,
+  probeConcurrency = 4
+): Promise<SearchImageResult[]> {
   const safePage = Math.max(1, page);
   const data = (await fetchJsonWithTimeout(
     `https://images-api.nasa.gov/search?q=${encodeURIComponent(
       query
-    )}&media_type=image&page=${safePage}&page_size=14`
+    )}&media_type=image&page=${safePage}&page_size=14`,
+    9500,
+    signal
   )) as {
     collection?: {
       items?: Array<{
@@ -657,8 +747,11 @@ async function searchNasaImages(query: string, page = 1): Promise<SearchImageRes
   };
 
   const candidates = (data?.collection?.items ?? []).slice(0, 14);
-  const resolved = await Promise.all(
-    candidates.map(async (entry): Promise<SearchImageResult | null> => {
+  const resolved = await runWithConcurrency(
+    candidates,
+    probeConcurrency,
+    async (entry): Promise<SearchImageResult | null> => {
+      throwIfAborted(signal);
       const meta = entry?.data?.[0];
       const thumb = entry?.links?.find((l) => l.render === 'image')?.href;
       if (!meta?.nasa_id || !meta?.title || !thumb) return null;
@@ -685,7 +778,8 @@ async function searchNasaImages(query: string, page = 1): Promise<SearchImageRes
       try {
         const assetData = (await fetchJsonWithTimeout(
           `https://images-api.nasa.gov/asset/${encodeURIComponent(meta.nasa_id)}`,
-          5000
+          5000,
+          signal
         )) as {
           collection?: { items?: Array<{ href?: string }> };
         };
@@ -702,10 +796,11 @@ async function searchNasaImages(query: string, page = 1): Promise<SearchImageRes
           }
         }
       } catch {
+        throwIfAborted(signal);
         // Fallback to derived ~large.jpg URL and verify below
       }
 
-      const dims = await probeImageDimensions(largeUrl, 5000);
+      const dims = await probeImageDimensions(largeUrl, 5000, signal);
       if (!dims || !isWidescreenHdDimensions(dims.width, dims.height)) {
         return null;
       }
@@ -726,7 +821,8 @@ async function searchNasaImages(query: string, page = 1): Promise<SearchImageRes
         height: dims.height,
         sourceName: 'NASA Archive',
       };
-    })
+    },
+    signal
   );
 
   return resolved.filter((item): item is SearchImageResult => item !== null);
@@ -819,8 +915,10 @@ interface PolyHavenFileNode {
 async function resolvePolyHavenVisuals(
   slug: string,
   meta: PolyHavenAssetMeta,
-  options?: { allowEquirectConversion?: boolean }
+  options?: { allowEquirectConversion?: boolean; signal?: AbortSignal }
 ): Promise<SearchImageResult[]> {
+  const signal = options?.signal;
+  throwIfAborted(signal);
   const allowEquirectConversion = options?.allowEquirectConversion !== false;
   const titleBase =
     sanitizeWallpaperText(String(meta.name || slug.replace(/_/g, ' ')), 72) || slug;
@@ -831,7 +929,8 @@ async function resolvePolyHavenVisuals(
   try {
     const files = (await fetchJsonWithTimeout(
       `https://api.polyhaven.com/files/${encodeURIComponent(slug)}`,
-      6500
+      6500,
+      signal
     )) as {
       tonemapped?: PolyHavenFileNode;
       hdri?: Record<string, { tonemapped?: PolyHavenFileNode }>;
@@ -843,7 +942,7 @@ async function resolvePolyHavenVisuals(
       const plateUrls = collectPolyHavenBackplateUrls(files.backplates).slice(0, 3);
       const plateResults = await Promise.all(
         plateUrls.map(async (plateUrl, idx) => {
-          const dims = await probeImageDimensions(plateUrl, 5500);
+          const dims = await probeImageDimensions(plateUrl, 5500, signal);
           if (!dims || !isFullHdWidescreenDimensions(dims.width, dims.height)) return null;
           return {
             id: `ph-${slug}-bp-${idx}`,
@@ -870,6 +969,7 @@ async function resolvePolyHavenVisuals(
     // 2. 8K 360-degree equirectangular tonemapped panorama -> rectilinear 1920x1080 crop
     // Never fall back to cdn.polyhaven.com/asset_img/primary or /thumbs (3D sphere renders).
     if (allowEquirectConversion && out.length === 0) {
+      throwIfAborted(signal);
       const tmNode =
         files?.tonemapped ??
         files?.hdri?.['8k']?.tonemapped ??
@@ -886,6 +986,7 @@ async function resolvePolyHavenVisuals(
       ) {
         // Fast byte-range JPEG header gate rejects < 7680x3840 sources before full download
         const preDims = await probeRemoteJpegDimensionsRange(safeTmUrl, 4500);
+        throwIfAborted(signal);
         if (!preDims || isValidEquirectangularSize(preDims.width, preDims.height)) {
           const cropRef = await ensurePolyHavenCropResolved(slug, safeTmUrl);
           if (cropRef) {
@@ -907,14 +1008,21 @@ async function resolvePolyHavenVisuals(
       }
     }
   } catch {
+    throwIfAborted(signal);
     // Exclude asset on metadata or decoding failure; never serve sphere renders
   }
 
   return out;
 }
 
-async function searchPolyHaven(query: string, page = 1): Promise<SearchImageResult[]> {
+async function searchPolyHaven(
+  query: string,
+  page = 1,
+  signal?: AbortSignal
+): Promise<SearchImageResult[]> {
+  throwIfAborted(signal);
   const catalog = await getPolyHavenHdriCatalog();
+  throwIfAborted(signal);
   const tokens = query
     .toLowerCase()
     .split(/[\s,]+/)
@@ -973,6 +1081,7 @@ async function searchPolyHaven(query: string, page = 1): Promise<SearchImageResu
     const allowEquirect = Boolean(item.meta.backplates) || equirectBudget-- > 0;
     return resolvePolyHavenVisuals(item.slug, item.meta, {
       allowEquirectConversion: allowEquirect,
+      signal,
     });
   });
 
@@ -1074,8 +1183,12 @@ export async function fetchPolyHavenCatalogItems(
 export async function searchWidescreenPublicImages(
   rawQuery: string,
   page = 1,
-  selectedSources?: SearchArchiveName[]
+  selectedSources?: SearchArchiveName[],
+  options?: SearchWidescreenOptions
 ): Promise<SearchImagesResponse> {
+  const signal = options?.signal;
+  throwIfAborted(signal);
+  const probeConcurrency = Math.max(1, Math.min(8, options?.probeConcurrency ?? 4));
   const query = sanitizeWallpaperText(rawQuery, 100);
   if (!query || isSearchQueryBlocked(query)) {
     return { results: [], activeSources: [], failedSources: [] };
@@ -1091,14 +1204,17 @@ export async function searchWidescreenPublicImages(
     name: SearchArchiveName;
     run: () => Promise<SearchImageResult[]>;
   }> = [
-    { name: 'Wikimedia Commons', run: () => searchWikimediaCommons(query, safePage) },
-    { name: 'Openverse', run: () => searchOpenverse(query, safePage) },
-    { name: 'Poly Haven', run: () => searchPolyHaven(query, safePage) },
-    { name: 'NASA Archive', run: () => searchNasaImages(query, safePage) },
-    { name: 'Cleveland Museum', run: () => searchClevelandMuseum(query, safePage) },
+    { name: 'Wikimedia Commons', run: () => searchWikimediaCommons(query, safePage, signal) },
+    { name: 'Openverse', run: () => searchOpenverse(query, safePage, signal) },
+    { name: 'Poly Haven', run: () => searchPolyHaven(query, safePage, signal) },
+    {
+      name: 'NASA Archive',
+      run: () => searchNasaImages(query, safePage, signal, probeConcurrency),
+    },
+    { name: 'Cleveland Museum', run: () => searchClevelandMuseum(query, safePage, signal) },
     {
       name: 'Art Institute of Chicago',
-      run: () => searchArtInstituteChicago(query, safePage),
+      run: () => searchArtInstituteChicago(query, safePage, signal),
     },
   ];
 
@@ -1107,6 +1223,7 @@ export async function searchWidescreenPublicImages(
     : allTasks;
 
   const settled = await Promise.allSettled(tasks.map((t) => t.run()));
+  throwIfAborted(signal);
   const activeSources: SearchArchiveName[] = [];
   const failedSources: SearchArchiveName[] = [];
   const buckets: SearchImageResult[][] = [];

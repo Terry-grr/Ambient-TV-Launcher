@@ -32,8 +32,20 @@ export interface NativeUpdateInstallResult {
   cached: boolean;
 }
 
+export interface NativeInstalledAppsFetchResult {
+  unchanged: boolean;
+  signature: string;
+  apps: AppItem[];
+}
+
 interface TvAppsPlugin {
-  getInstalledApps(): Promise<{ apps: NativeInstalledAppPayload[] }>;
+  getInstalledApps(options?: {
+    knownSignature?: string;
+  }): Promise<{
+    unchanged?: boolean;
+    signature?: string;
+    apps: NativeInstalledAppPayload[];
+  }>;
   launchApp(options: { packageName: string }): Promise<{ launched: boolean; packageName: string }>;
   openAppDetails(options: { packageName: string }): Promise<{ opened: boolean }>;
   uninstallApp(options: { packageName: string }): Promise<{ initiated: boolean }>;
@@ -97,13 +109,21 @@ export function mergeAppsWithSavedOrder(
 }
 
 export async function fetchNativeInstalledApps(
-  savedPackageOrder: string[] = []
-): Promise<AppItem[] | null> {
+  savedPackageOrder: string[] = [],
+  knownSignature?: string
+): Promise<NativeInstalledAppsFetchResult | null> {
   if (!isNativeAndroidPlatform()) {
     return null;
   }
 
-  const res = await TvApps.getInstalledApps();
+  const res = await TvApps.getInstalledApps(
+    knownSignature ? { knownSignature } : undefined
+  );
+  const signature = typeof res?.signature === 'string' ? res.signature : '';
+  if (res?.unchanged) {
+    return { unchanged: true, signature, apps: [] };
+  }
+
   const rawList = Array.isArray(res?.apps) ? res.apps : [];
 
   const mapped: AppItem[] = rawList
@@ -141,7 +161,11 @@ export async function fetchNativeInstalledApps(
       };
     });
 
-  return mergeAppsWithSavedOrder(mapped, savedPackageOrder);
+  return {
+    unchanged: false,
+    signature,
+    apps: mergeAppsWithSavedOrder(mapped, savedPackageOrder),
+  };
 }
 
 export async function launchNativeApp(

@@ -15,7 +15,10 @@ import {
 } from '../services/systemSettings';
 import { getEffectiveWeatherTags } from '../services/wallpaperCatalogService';
 import { AlbumBrowseFilter, WallpaperItem, WeatherTag } from '../types/launcher';
-import { resolveWallpaperDisplayUrl } from '../utils/albumStorage';
+import {
+  resolveWallpaperThumbnailUrl,
+  subscribeLocalPhotos,
+} from '../utils/albumStorage';
 import { isPolyHavenCropRef } from '../utils/equirectCrop';
 import { isSafeHttpUrl } from '../utils/urlValidation';
 import { QrCodeSvg } from './QrCodeSvg';
@@ -152,6 +155,13 @@ export const QrManageLibraryModal: React.FC<QrManageLibraryModalProps> = ({
   const [lastSummary, setLastSummary] = useState<string | null>(null);
   const [applying, setApplying] = useState<boolean>(false);
   const [commitRev, setCommitRev] = useState<number>(0);
+  const [localThumbRev, setLocalThumbRev] = useState<number>(0);
+
+  useEffect(() => {
+    return subscribeLocalPhotos(() => {
+      setLocalThumbRev((r) => r + 1);
+    });
+  }, []);
 
   const activeTokenRef = useRef<string | null>(null);
   const appliedRoundsRef = useRef<number>(0);
@@ -178,7 +188,7 @@ export const QrManageLibraryModal: React.FC<QrManageLibraryModalProps> = ({
           : item.sourceType === 'local-album'
           ? 'Local Photo'
           : 'Custom URL';
-      const resolvedUrl = resolveWallpaperDisplayUrl(item.imageUrl);
+      const resolvedUrl = resolveWallpaperThumbnailUrl(item.imageUrl);
       const needsLocalThumb =
         item.sourceType === 'local-album' ||
         isPolyHavenCropRef(item.imageUrl) ||
@@ -334,7 +344,7 @@ export const QrManageLibraryModal: React.FC<QrManageLibraryModalProps> = ({
     const pendingItems = wallpapers
       .map((w) => {
         const key = makeThumbKey(w.id);
-        const resolvedUrl = resolveWallpaperDisplayUrl(w.imageUrl);
+        const resolvedUrl = resolveWallpaperThumbnailUrl(w.imageUrl);
         const needsLocalThumb =
           w.sourceType === 'local-album' ||
           isPolyHavenCropRef(w.imageUrl) ||
@@ -371,7 +381,7 @@ export const QrManageLibraryModal: React.FC<QrManageLibraryModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isNative, session, wallpapers]);
+  }, [isNative, session, wallpapers, localThumbRev]);
 
   return (
     <div
