@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw, Smartphone, Wifi, X } from 'lucide-react';
+import { CheckCircle2, RefreshCw, Smartphone, Wifi, X } from 'lucide-react';
 import { isNativeAndroidPlatform } from '../services/nativeApps';
 import {
   addAndroidQrPasteListener,
@@ -22,7 +22,7 @@ interface QrPasteModalProps {
   requireHttpsOnly?: boolean;
   showBackdropFields?: boolean;
   onReceiveUrl: (url: string, meta?: QrPasteMeta) => void;
-  onClose: () => void;
+  onClose: (receivedCount?: number) => void;
 }
 
 export const QrPasteModal: React.FC<QrPasteModalProps> = ({
@@ -36,12 +36,25 @@ export const QrPasteModal: React.FC<QrPasteModalProps> = ({
   const [session, setSession] = useState<QrPasteSessionInfo | null>(null);
   const [loading, setLoading] = useState<boolean>(isNative);
   const [error, setError] = useState<string | null>(null);
+  const [receivedCount, setReceivedCount] = useState<number>(0);
+  const [lastReceivedUrl, setLastReceivedUrl] = useState<string | null>(null);
 
   const activeTokenRef = useRef<string | null>(null);
+  const receivedCountRef = useRef<number>(0);
+  const fieldLabelRef = useRef(fieldLabel);
+  fieldLabelRef.current = fieldLabel;
+  const requireHttpsOnlyRef = useRef(requireHttpsOnly);
+  requireHttpsOnlyRef.current = requireHttpsOnly;
+  const showBackdropFieldsRef = useRef(showBackdropFields);
+  showBackdropFieldsRef.current = showBackdropFields;
   const onReceiveRef = useRef(onReceiveUrl);
   onReceiveRef.current = onReceiveUrl;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  const handleClose = useCallback(() => {
+    onCloseRef.current(receivedCountRef.current);
+  }, []);
 
   const startSession = useCallback(async () => {
     if (!isNative) return;
@@ -49,7 +62,10 @@ export const QrPasteModal: React.FC<QrPasteModalProps> = ({
     setError(null);
     activeTokenRef.current = null;
     try {
-      const next = await startAndroidQrPasteSession(fieldLabel, showBackdropFields);
+      const next = await startAndroidQrPasteSession(
+        fieldLabelRef.current,
+        showBackdropFieldsRef.current
+      );
       activeTokenRef.current = next.token;
       setSession(next);
     } catch (err) {
@@ -62,16 +78,16 @@ export const QrPasteModal: React.FC<QrPasteModalProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [fieldLabel, isNative, showBackdropFields]);
+  }, [isNative]);
 
   useEffect(() => {
     const onSubBack = (e: Event) => {
       e.preventDefault();
-      onCloseRef.current();
+      handleClose();
     };
     window.addEventListener('tv-modal-subback', onSubBack);
     return () => window.removeEventListener('tv-modal-subback', onSubBack);
-  }, []);
+  }, [handleClose]);
 
   useEffect(() => {
     if (!isNative) return;
@@ -83,24 +99,24 @@ export const QrPasteModal: React.FC<QrPasteModalProps> = ({
       if (!activeTokenRef.current || payload.token !== activeTokenRef.current) return;
 
       const rawUrl = (payload.url || '').trim();
-      const validated = requireHttpsOnly
+      const httpsOnly = requireHttpsOnlyRef.current;
+      const withBackdropFields = showBackdropFieldsRef.current;
+      const validated = httpsOnly
         ? normalizeSafeHttpsFeedUrl(rawUrl)
         : isSafeHttpUrl(rawUrl)
         ? rawUrl
         : null;
 
       if (!validated) {
-        setSession(null);
-        activeTokenRef.current = null;
         setError(
-          requireHttpsOnly
-            ? 'Received link must start with https://. Generate a new QR code and try again.'
-            : 'Received link must be a valid http:// or https:// URL.'
+          httpsOnly
+            ? 'Received link must start with https://. Edit and send a valid URL from your phone.'
+            : 'Received link must be a valid http:// or https:// URL. Send another link from your phone.'
         );
         return;
       }
 
-      const meta: QrPasteMeta | undefined = showBackdropFields
+      const meta: QrPasteMeta | undefined = withBackdropFields
         ? {
             title: sanitizeWallpaperText(payload.title, 80),
             author: sanitizeWallpaperText(payload.author, 64),
@@ -108,8 +124,11 @@ export const QrPasteModal: React.FC<QrPasteModalProps> = ({
           }
         : undefined;
 
+      setError(null);
       onReceiveRef.current(validated, meta);
-      onCloseRef.current();
+      receivedCountRef.current += 1;
+      setReceivedCount(receivedCountRef.current);
+      setLastReceivedUrl(validated);
     }).then((unsub) => {
       if (disposed) {
         unsub();
@@ -126,11 +145,11 @@ export const QrPasteModal: React.FC<QrPasteModalProps> = ({
       activeTokenRef.current = null;
       void stopAndroidQrPasteSession();
     };
-  }, [isNative, requireHttpsOnly, showBackdropFields, startSession]);
+  }, [isNative, startSession]);
 
   return (
     <div
-      onClick={onClose}
+      onClick={handleClose}
       className="fixed inset-0 z-[65] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
@@ -152,7 +171,7 @@ export const QrPasteModal: React.FC<QrPasteModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Close Phone QR Paste"
             className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
           >
@@ -167,10 +186,10 @@ export const QrPasteModal: React.FC<QrPasteModalProps> = ({
               <span>Available on Android TV</span>
             </div>
             <p className="text-xs leading-relaxed text-white/70">
-              When running on your TV, scanning this QR code opens a temporary one-time page over
-              your home Wi-Fi so you can paste long links
+              When running on your TV, scanning this QR code opens a local page over your home Wi-Fi
+              so you can paste long links
               {showBackdropFields ? ' along with Title, Author, and Album' : ''} from your phone
-              straight into this form.
+              straight into this form. The link stays active until you close the dialog.
             </p>
             <p className="text-xs text-white/55">
               In this browser preview, you can type or paste directly into the fields.
@@ -181,7 +200,7 @@ export const QrPasteModal: React.FC<QrPasteModalProps> = ({
             <RefreshCw size={22} className="animate-spin text-white/80" />
             <p className="mt-3 text-xs text-white/70">Starting local Wi-Fi QR receiver…</p>
           </div>
-        ) : error ? (
+        ) : error && !session ? (
           <div className="mt-4 space-y-3 rounded-2xl border border-amber-400/30 bg-amber-500/12 p-4">
             <p className="text-xs leading-relaxed text-amber-200">{error}</p>
             <button
@@ -199,15 +218,31 @@ export const QrPasteModal: React.FC<QrPasteModalProps> = ({
             <p className="mt-3 text-xs leading-relaxed text-white/80">
               Scan with your phone&apos;s camera on the same Wi-Fi, paste the URL
               {showBackdropFields ? ' (and optional Title, Author & Album)' : ''}, and tap{' '}
-              <span className="font-semibold text-white">Send to TV</span>. It will fill the form
-              so you can review before saving.
+              <span className="font-semibold text-white">Send to TV</span>. Connection stays open
+              until you close this dialog.
             </p>
             <p className="mt-2 break-all text-[11px] text-white/45">{session.url}</p>
+
+            {(receivedCount > 0 || error) && (
+              <div className="mt-3 w-full rounded-xl border border-white/12 bg-black/35 px-3 py-2 text-left text-xs">
+                {error ? (
+                  <span className="text-amber-300">{error}</span>
+                ) : (
+                  <span className="flex items-center gap-1.5 text-emerald-300">
+                    <CheckCircle2 size={14} className="shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">
+                      Filled on TV{receivedCount > 1 ? ` (${receivedCount}×)` : ''}
+                      {lastReceivedUrl ? `: ${lastReceivedUrl}` : ''}
+                    </span>
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         ) : null}
 
         <div className="mt-4 flex justify-end gap-2">
-          {isNative && session && !loading && !error && (
+          {isNative && session && !loading && (
             <button
               type="button"
               onClick={() => void startSession()}
@@ -220,10 +255,10 @@ export const QrPasteModal: React.FC<QrPasteModalProps> = ({
           <button
             type="button"
             data-autofocus="true"
-            onClick={onClose}
+            onClick={handleClose}
             className="min-h-[44px] shrink-0 whitespace-nowrap rounded-xl bg-white px-5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
           >
-            {isNative ? 'Cancel' : 'Close'}
+            {receivedCount > 0 ? 'Done' : 'Close'}
           </button>
         </div>
       </div>

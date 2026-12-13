@@ -37,6 +37,8 @@ export const QrPhotoUploadModal: React.FC<QrPhotoUploadModalProps> = ({
   const [importing, setImporting] = useState<boolean>(false);
 
   const activeTokenRef = useRef<string | null>(null);
+  const latestDefaultAlbumRef = useRef(normalizedDefaultAlbum);
+  latestDefaultAlbumRef.current = normalizedDefaultAlbum;
   const receivedCountRef = useRef<number>(0);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const onUploadRef = useRef(onUploadFiles);
@@ -54,7 +56,7 @@ export const QrPhotoUploadModal: React.FC<QrPhotoUploadModalProps> = ({
     setError(null);
     activeTokenRef.current = null;
     try {
-      const next = await startAndroidQrPhotoUploadSession(normalizedDefaultAlbum);
+      const next = await startAndroidQrPhotoUploadSession(latestDefaultAlbumRef.current);
       activeTokenRef.current = next.token;
       setSession(next);
     } catch (err) {
@@ -67,7 +69,7 @@ export const QrPhotoUploadModal: React.FC<QrPhotoUploadModalProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [isNative, normalizedDefaultAlbum]);
+  }, [isNative]);
 
   useEffect(() => {
     const onSubBack = (e: Event) => {
@@ -105,7 +107,7 @@ export const QrPhotoUploadModal: React.FC<QrPhotoUploadModalProps> = ({
           const album =
             typeof payload.album === 'string'
               ? normalizeAlbumName(payload.album)
-              : normalizedDefaultAlbum;
+              : latestDefaultAlbumRef.current;
 
           await onUploadRef.current([file], {
             title: title || undefined,
@@ -114,6 +116,7 @@ export const QrPhotoUploadModal: React.FC<QrPhotoUploadModalProps> = ({
           });
           receivedCountRef.current += 1;
           if (!disposed) {
+            setError(null);
             setReceivedCount(receivedCountRef.current);
             setLastFileName(title || payload.fileName || 'Phone Photo');
           }
@@ -144,7 +147,7 @@ export const QrPhotoUploadModal: React.FC<QrPhotoUploadModalProps> = ({
       activeTokenRef.current = null;
       void stopAndroidQrPhotoUploadSession();
     };
-  }, [isNative, normalizedDefaultAlbum, startSession]);
+  }, [isNative, startSession]);
 
   return (
     <div
@@ -185,9 +188,10 @@ export const QrPhotoUploadModal: React.FC<QrPhotoUploadModalProps> = ({
               <span>Available on Android TV</span>
             </div>
             <p className="text-xs leading-relaxed text-white/70">
-              When running on your TV, scanning this QR code opens a temporary upload page on your
+              When running on your TV, scanning this QR code opens a local upload page on your
               phone over home Wi-Fi where you can pick photos and enter optional Title, Author, and
-              Album details before sending them to your TV.
+              Album details before sending them to your TV. The link stays active until you close
+              the dialog.
             </p>
             <p className="text-xs text-white/55">
               In this browser preview, use Select Photos or Select Folder directly.
@@ -216,6 +220,7 @@ export const QrPhotoUploadModal: React.FC<QrPhotoUploadModalProps> = ({
             <p className="mt-3 text-xs leading-relaxed text-white/80">
               Scan with your phone&apos;s camera on the same Wi-Fi, choose photos, optionally add
               Title, Author &amp; Album, and tap <span className="font-semibold text-white">Upload to TV</span>.
+              Connection stays open until you close this dialog.
             </p>
             {normalizedDefaultAlbum && (
               <p className="mt-1.5 text-[11px] text-white/65">

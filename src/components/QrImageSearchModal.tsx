@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw, Search, Smartphone, Wifi, X } from 'lucide-react';
+import { CheckCircle2, RefreshCw, Search, Smartphone, Wifi, X } from 'lucide-react';
 import { SEARCH_ARCHIVE_SOURCES, SearchArchiveName } from '../services/imageSearchService';
 import { WeatherTag } from '../types/launcher';
 import { isNativeAndroidPlatform } from '../services/nativeApps';
@@ -72,7 +72,7 @@ interface QrImageSearchModalProps {
     album?: string,
     weatherTags?: WeatherTag[]
   ) => void;
-  onClose: () => void;
+  onClose: (lastAction?: 'query' | 'batch' | null) => void;
 }
 
 export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
@@ -91,8 +91,19 @@ export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
   const [session, setSession] = useState<QrPasteSessionInfo | null>(null);
   const [loading, setLoading] = useState<boolean>(isNative);
   const [error, setError] = useState<string | null>(null);
+  const [receivedCount, setReceivedCount] = useState<number>(0);
+  const [lastStatusText, setLastStatusText] = useState<string | null>(null);
 
   const activeTokenRef = useRef<string | null>(null);
+  const lastActionRef = useRef<'query' | 'batch' | null>(null);
+  const receivedCountRef = useRef<number>(0);
+  const latestAlbumRef = useRef(normalizedAlbum);
+  latestAlbumRef.current = normalizedAlbum;
+  const latestQueryRef = useRef(normalizedQuery);
+  latestQueryRef.current = normalizedQuery;
+  const latestSourcesKeyRef = useRef(defaultSourcesKey);
+  latestSourcesKeyRef.current = defaultSourcesKey;
+
   const onQueryRef = useRef(onReceiveSearchQuery);
   onQueryRef.current = onReceiveSearchQuery;
   const onBatchRef = useRef(onReceiveBatchItems);
@@ -100,18 +111,22 @@ export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
+  const handleClose = useCallback(() => {
+    onCloseRef.current(lastActionRef.current);
+  }, []);
+
   const startSession = useCallback(async () => {
     if (!isNative) return;
     setLoading(true);
     setError(null);
     activeTokenRef.current = null;
     try {
-      const sourceList = defaultSourcesKey
-        ? defaultSourcesKey.split('|')
+      const sourceList = latestSourcesKeyRef.current
+        ? latestSourcesKeyRef.current.split('|')
         : undefined;
       const next = await startAndroidQrImageSearchSession(
-        normalizedAlbum,
-        normalizedQuery,
+        latestAlbumRef.current,
+        latestQueryRef.current,
         sourceList
       );
       activeTokenRef.current = next.token;
@@ -126,16 +141,16 @@ export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [isNative, normalizedAlbum, normalizedQuery, defaultSourcesKey]);
+  }, [isNative]);
 
   useEffect(() => {
     const onSubBack = (e: Event) => {
       e.preventDefault();
-      onCloseRef.current();
+      handleClose();
     };
     window.addEventListener('tv-modal-subback', onSubBack);
     return () => window.removeEventListener('tv-modal-subback', onSubBack);
-  }, []);
+  }, [handleClose]);
 
   useEffect(() => {
     if (!isNative) return;
@@ -182,28 +197,36 @@ export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
           .filter((v): v is NonNullable<typeof v> => v !== null);
 
         if (validItems.length === 0) {
-          setSession(null);
-          activeTokenRef.current = null;
-          setError('No valid image URLs were received. Generate a new QR code and try again.');
+          setError('No valid image URLs were received. Pick different images on your phone and try again.');
           return;
         }
 
+        setError(null);
         onBatchRef.current(validItems, cleanAlbum || undefined, cleanTags);
-        onCloseRef.current();
+        lastActionRef.current = 'batch';
+        receivedCountRef.current += 1;
+        setReceivedCount(receivedCountRef.current);
+        setLastStatusText(
+          `Added ${validItems.length} ${validItems.length === 1 ? 'image' : 'images'} to TV${
+            cleanAlbum ? ` (${cleanAlbum})` : ''
+          }`
+        );
         return;
       }
 
       const cleanQuery = sanitizeWallpaperText(payload.query, 100);
       if (!cleanQuery || isSearchQueryBlocked(cleanQuery)) {
-        setSession(null);
-        activeTokenRef.current = null;
-        setError('No matching landscape results for that search. Generate a new QR code and try broader keywords.');
+        setError('No matching landscape results for that search. Try broader keywords on your phone.');
         return;
       }
 
       const cleanSources = normalizeReceivedSources(payload.sources);
+      setError(null);
       onQueryRef.current(cleanQuery, cleanAlbum || undefined, cleanTags, cleanSources);
-      onCloseRef.current();
+      lastActionRef.current = 'query';
+      receivedCountRef.current += 1;
+      setReceivedCount(receivedCountRef.current);
+      setLastStatusText(`Searching TV for “${cleanQuery}”`);
     }).then((unsub) => {
       if (disposed) {
         unsub();
@@ -224,7 +247,7 @@ export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
 
   return (
     <div
-      onClick={onClose}
+      onClick={handleClose}
       className="fixed inset-0 z-[65] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
@@ -246,7 +269,7 @@ export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Close Phone QR Image Search"
             className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
           >
@@ -261,10 +284,10 @@ export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
               <span>Available on Android TV</span>
             </div>
             <p className="text-xs leading-relaxed text-white/70">
-              When running on your TV, scanning this QR code opens a temporary search form on your
+              When running on your TV, scanning this QR code opens a local search form on your
               phone over home Wi-Fi. You can either send keywords to search on your TV, or browse
               filtered 16:9 HD results and tick images on your phone to import straight into your TV
-              with an Album name and Weather tags.
+              with an Album name and Weather tags. The link stays active until you close the dialog.
             </p>
             <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-white/65">
               <Search size={14} className="shrink-0 text-white/70" />
@@ -276,7 +299,7 @@ export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
             <RefreshCw size={22} className="animate-spin text-white/80" />
             <p className="mt-3 text-xs text-white/70">Starting local Wi-Fi QR search server…</p>
           </div>
-        ) : error ? (
+        ) : error && !session ? (
           <div className="mt-4 space-y-3 rounded-2xl border border-amber-400/30 bg-amber-500/12 p-4">
             <p className="text-xs leading-relaxed text-amber-200">{error}</p>
             <button
@@ -295,14 +318,27 @@ export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
               Scan with your phone&apos;s camera on the same Wi-Fi. Tap{' '}
               <span className="font-semibold text-white">Search on TV</span> to send keywords, or{' '}
               <span className="font-semibold text-white">Search on Phone</span> to pick 16:9 HD
-              images with Album &amp; Weather tags.
+              images with Album &amp; Weather tags. Connection stays open until you close this dialog.
             </p>
             <p className="mt-2 break-all text-[11px] text-white/45">{session.url}</p>
+
+            {(receivedCount > 0 || error) && (
+              <div className="mt-3 w-full rounded-xl border border-white/12 bg-black/35 px-3 py-2 text-left text-xs">
+                {error ? (
+                  <span className="text-amber-300">{error}</span>
+                ) : (
+                  <span className="flex items-center gap-1.5 text-emerald-300">
+                    <CheckCircle2 size={14} className="shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">{lastStatusText}</span>
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         ) : null}
 
         <div className="mt-4 flex justify-end gap-2">
-          {isNative && session && !loading && !error && (
+          {isNative && session && !loading && (
             <button
               type="button"
               onClick={() => void startSession()}
@@ -315,10 +351,10 @@ export const QrImageSearchModal: React.FC<QrImageSearchModalProps> = ({
           <button
             type="button"
             data-autofocus="true"
-            onClick={onClose}
+            onClick={handleClose}
             className="min-h-[44px] shrink-0 whitespace-nowrap rounded-xl bg-white px-5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
           >
-            {isNative ? 'Cancel' : 'Close'}
+            {receivedCount > 0 ? 'Done' : 'Close'}
           </button>
         </div>
       </div>

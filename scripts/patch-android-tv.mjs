@@ -20,6 +20,7 @@ const requiredPermissions = [
   { name: 'android.permission.ACCESS_FINE_LOCATION' },
   { name: 'android.permission.ACCESS_WIFI_STATE' },
   { name: 'android.permission.ACCESS_NETWORK_STATE' },
+  { name: 'android.permission.WAKE_LOCK' },
   { name: 'android.permission.QUERY_ALL_PACKAGES' },
   { name: 'android.permission.REQUEST_DELETE_PACKAGES' },
   { name: 'android.permission.BLUETOOTH', maxSdk: 30 },
@@ -297,6 +298,8 @@ import android.media.tv.TvContract;
 import android.media.tv.TvInputInfo;
 import android.media.tv.TvInputManager;
 import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkInfo;
@@ -1334,8 +1337,9 @@ public class TvSystemSettingsPlugin extends Plugin {
     private final Object qrLock = new Object();
     private ServerSocket qrServerSocket = null;
     private Thread qrServerThread = null;
-    private final AtomicBoolean qrSessionConsumed = new AtomicBoolean(false);
+    private WifiManager.WifiLock qrWifiLock = null;
     private final AtomicInteger qrUploadCount = new AtomicInteger(0);
+    private final AtomicLong qrUploadSeq = new AtomicLong(0L);
     private final SecureRandom qrSecureRandom = new SecureRandom();
     private final Object qrManageStateLock = new Object();
     private String qrManageStateJson = "{}";
@@ -1350,6 +1354,36 @@ public class TvSystemSettingsPlugin extends Plugin {
         super.handleOnDestroy();
     }
 
+    private void acquireQrWifiLock() {
+        try {
+            WifiManager wm = (WifiManager) getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm == null) return;
+            synchronized (qrLock) {
+                if (qrWifiLock == null) {
+                    qrWifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "AmbientTV:QrLocalServer");
+                    qrWifiLock.setReferenceCounted(false);
+                }
+                if (!qrWifiLock.isHeld()) {
+                    qrWifiLock.acquire();
+                }
+            }
+        } catch (Throwable ignored) {
+            // Ignore WifiLock errors on restricted devices
+        }
+    }
+
+    private void releaseQrWifiLock() {
+        try {
+            synchronized (qrLock) {
+                if (qrWifiLock != null && qrWifiLock.isHeld()) {
+                    qrWifiLock.release();
+                }
+            }
+        } catch (Throwable ignored) {
+            // Ignore WifiLock release errors
+        }
+    }
+
     private void stopQrPasteInternal() {
         ServerSocket toClose;
         Thread threadToStop;
@@ -1358,9 +1392,9 @@ public class TvSystemSettingsPlugin extends Plugin {
             threadToStop = qrServerThread;
             qrServerSocket = null;
             qrServerThread = null;
-            qrSessionConsumed.set(false);
             qrUploadCount.set(0);
         }
+        releaseQrWifiLock();
         synchronized (qrManageStateLock) {
             qrManageStateJson = "{}";
             qrManageAckSeq = 0L;
@@ -1389,34 +1423,122 @@ public class TvSystemSettingsPlugin extends Plugin {
         return sb.toString();
     }
 
+    private InetAddress pickLanIpv4FromLinkProperties(LinkProperties lp) {
+        if (lp == null) return null;
+        InetAddress nonSiteLocal = null;
+        for (LinkAddress la : lp.getLinkAddresses()) {
+            if (la == null) continue;
+            InetAddress addr = la.getAddress();
+            if (!(addr instanceof Inet4Address)) continue;
+            if (addr.isLoopbackAddress() || addr.isLinkLocalAddress() || addr.isMulticastAddress()) continue;
+            if (addr.isSiteLocalAddress()) {
+                return addr;
+            }
+            if (nonSiteLocal == null) {
+                nonSiteLocal = addr;
+            }
+        }
+        return nonSiteLocal;
+    }
+
     private InetAddress resolveLocalLanIpv4() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Network active = cm.getActiveNetwork();
+                if (active != null) {
+                    NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+                    if (caps != null
+                        && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                        && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                            || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) {
+                        InetAddress activeAddr = pickLanIpv4FromLinkProperties(cm.getLinkProperties(active));
+                        if (activeAddr != null) return activeAddr;
+                    }
+                }
+                Network[] allNetworks = cm.getAllNetworks();
+                if (allNetworks != null) {
+                    InetAddress wifiCandidate = null;
+                    for (Network net : allNetworks) {
+                        if (net == null) continue;
+                        NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+                        if (caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue;
+                        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                            InetAddress ethAddr = pickLanIpv4FromLinkProperties(cm.getLinkProperties(net));
+                            if (ethAddr != null) return ethAddr;
+                        } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && wifiCandidate == null) {
+                            wifiCandidate = pickLanIpv4FromLinkProperties(cm.getLinkProperties(net));
+                        }
+                    }
+                    if (wifiCandidate != null) return wifiCandidate;
+                }
+            }
+        } catch (Throwable ignored) {
+            // Fall back to interface enumeration
+        }
+
+        InetAddress preferredLan = null;
         InetAddress fallback = null;
         try {
             Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
-            if (interfaces == null) return null;
-            while (interfaces.hasMoreElements()) {
-                NetworkInterface nif = interfaces.nextElement();
-                if (nif == null || !nif.isUp() || nif.isLoopback() || nif.isVirtual()) continue;
-                String nifName = nif.getName() != null ? nif.getName().toLowerCase(Locale.US) : "";
-                Enumeration<InetAddress> addrs = nif.getInetAddresses();
-                while (addrs.hasMoreElements()) {
-                    InetAddress addr = addrs.nextElement();
-                    if (!(addr instanceof Inet4Address)) continue;
-                    if (addr.isLoopbackAddress() || addr.isLinkLocalAddress() || addr.isMulticastAddress()) continue;
-                    if (nifName.startsWith("wlan") || nifName.startsWith("eth") || nifName.startsWith("en")) {
-                        return addr;
+            if (interfaces != null) {
+                while (interfaces.hasMoreElements()) {
+                    NetworkInterface nif = interfaces.nextElement();
+                    if (nif == null || !nif.isUp() || nif.isLoopback() || nif.isVirtual()) continue;
+                    String nifName = nif.getName() != null ? nif.getName().toLowerCase(Locale.US) : "";
+                    if (nifName.startsWith("tun") || nifName.startsWith("tap") || nifName.startsWith("ppp")
+                        || nifName.startsWith("wg") || nifName.startsWith("p2p") || nifName.startsWith("rmnet")
+                        || nifName.startsWith("ccmni") || nifName.startsWith("dummy") || nifName.startsWith("docker")
+                        || nifName.startsWith("veth") || nifName.startsWith("sit")) {
+                        continue;
                     }
-                    if (addr.isSiteLocalAddress() && fallback == null) {
-                        fallback = addr;
-                    } else if (fallback == null) {
-                        fallback = addr;
+                    boolean isLanName = nifName.startsWith("wlan") || nifName.startsWith("eth")
+                        || nifName.startsWith("en") || nifName.startsWith("wl");
+                    Enumeration<InetAddress> addrs = nif.getInetAddresses();
+                    while (addrs.hasMoreElements()) {
+                        InetAddress addr = addrs.nextElement();
+                        if (!(addr instanceof Inet4Address)) continue;
+                        if (addr.isLoopbackAddress() || addr.isLinkLocalAddress() || addr.isMulticastAddress()) continue;
+                        if (isLanName && addr.isSiteLocalAddress()) {
+                            return addr;
+                        }
+                        if (isLanName && preferredLan == null) {
+                            preferredLan = addr;
+                        } else if (addr.isSiteLocalAddress() && fallback == null) {
+                            fallback = addr;
+                        } else if (fallback == null) {
+                            fallback = addr;
+                        }
                     }
                 }
             }
         } catch (Throwable ignored) {
-            return fallback;
+            // Try WifiManager fallback below
         }
-        return fallback;
+        if (preferredLan != null) return preferredLan;
+        if (fallback != null) return fallback;
+
+        try {
+            WifiManager wm = (WifiManager) getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null && wm.getConnectionInfo() != null) {
+                int ipInt = wm.getConnectionInfo().getIpAddress();
+                if (ipInt != 0) {
+                    byte[] ipBytes = new byte[] {
+                        (byte) (ipInt & 0xff),
+                        (byte) ((ipInt >> 8) & 0xff),
+                        (byte) ((ipInt >> 16) & 0xff),
+                        (byte) ((ipInt >> 24) & 0xff)
+                    };
+                    InetAddress wifiIp = InetAddress.getByAddress(ipBytes);
+                    if (!wifiIp.isLoopbackAddress() && !wifiIp.isLinkLocalAddress()) {
+                        return wifiIp;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // Ignore
+        }
+        return null;
     }
 
     private static String escapeHtmlText(String input) {
@@ -1517,10 +1639,11 @@ public class TvSystemSettingsPlugin extends Plugin {
             + "sb.disabled=true;msg('Sending to TV...');"
             + "var bodyObj={url:val};if(mt)bodyObj.title=(mt.value||'').trim();if(ma)bodyObj.author=(ma.value||'').trim();if(mb)bodyObj.album=(mb.value||'').trim();"
             + "fetch('" + safePath + "',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(bodyObj)})"
-            + ".then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})"
-            + ".then(function(res){if(res.ok&&res.d&&res.d.ok){msg('Sent! You can close this page and review on your TV.','ok');}"
-            + "else{sb.disabled=false;msg((res.d&&res.d.error)||'Could not send URL.','err');}})"
-            + ".catch(function(){sb.disabled=false;msg('Connection lost. Check that you are on the same Wi-Fi.','err');});"
+            + ".then(function(r){return r.json().catch(function(){return{};}).then(function(d){return{ok:r.ok,status:r.status,d:d};});})"
+            + ".then(function(res){sb.disabled=false;if(res.ok&&res.d&&res.d.ok){msg('Sent! Filled on your TV — you can send another URL or close this page.','ok');}"
+            + "else if(res.status===403||res.status===404||res.status===410){msg('TV QR dialog was closed. Open QR on TV again if needed.','err');}"
+            + "else{msg((res.d&&res.d.error)||'Could not send URL.','err');}})"
+            + ".catch(function(){sb.disabled=false;msg('Connection lost or TV dialog closed. Check that you are on the same Wi-Fi.','err');});"
             + "});"
             + "</script></body></html>";
     }
@@ -1543,7 +1666,7 @@ public class TvSystemSettingsPlugin extends Plugin {
 
     private void handleQrSocketClient(Socket client, ServerSocket expectedSocket, String expectedToken, String label, boolean includeBackdropMeta) {
         try {
-            client.setSoTimeout(5000);
+            client.setSoTimeout(30000);
             InputStream rawIn = new BufferedInputStream(client.getInputStream());
             OutputStream out = client.getOutputStream();
 
@@ -1588,9 +1711,11 @@ public class TvSystemSettingsPlugin extends Plugin {
             }
 
             if ("GET".equals(method)) {
-                if (qrSessionConsumed.get()) {
-                    writeHttpResponse(out, 410, "Gone", "text/plain; charset=utf-8", "QR session already completed.");
-                    return;
+                synchronized (qrLock) {
+                    if (qrServerSocket != expectedSocket) {
+                        writeHttpResponse(out, 410, "Gone", "text/plain; charset=utf-8", "TV QR dialog was closed.");
+                        return;
+                    }
                 }
                 writeHttpResponse(out, 200, "OK", "text/html; charset=utf-8", buildQrMobilePageHtml(label, expectedToken, includeBackdropMeta));
                 return;
@@ -1603,6 +1728,7 @@ public class TvSystemSettingsPlugin extends Plugin {
 
             int contentLength = 0;
             String contentType = "";
+            String expectHeader = "";
             for (int i = 1; i < lines.length; i++) {
                 int colon = lines[i].indexOf(':');
                 if (colon <= 0) continue;
@@ -1616,7 +1742,14 @@ public class TvSystemSettingsPlugin extends Plugin {
                     }
                 } else if ("content-type".equals(hName)) {
                     contentType = hVal.toLowerCase(Locale.US);
+                } else if ("expect".equals(hName)) {
+                    expectHeader = hVal;
                 }
+            }
+
+            if ("100-continue".equalsIgnoreCase(expectHeader)) {
+                out.write("HTTP/1.1 100 Continue\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
+                out.flush();
             }
 
             if (contentLength <= 0 || contentLength > 8192) {
@@ -1683,9 +1816,11 @@ public class TvSystemSettingsPlugin extends Plugin {
                 return;
             }
 
-            if (!qrSessionConsumed.compareAndSet(false, true)) {
-                writeHttpResponse(out, 410, "Gone", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"This QR session was already used.\\"}");
-                return;
+            synchronized (qrLock) {
+                if (qrServerSocket != expectedSocket) {
+                    writeHttpResponse(out, 410, "Gone", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"TV QR dialog was closed.\\"}");
+                    return;
+                }
             }
 
             writeHttpResponse(out, 200, "OK", "application/json; charset=utf-8", "{\\"ok\\":true}");
@@ -1700,12 +1835,6 @@ public class TvSystemSettingsPlugin extends Plugin {
                 eventData.put("album", sanitizeUploadMetaText(submittedAlbum, 48));
             }
             notifyListeners("qrPasteReceived", eventData);
-
-            synchronized (qrLock) {
-                if (qrServerSocket == expectedSocket) {
-                    stopQrPasteInternal();
-                }
-            }
         } catch (Throwable ignored) {
             // Client timed out or disconnected
         } finally {
@@ -1734,7 +1863,8 @@ public class TvSystemSettingsPlugin extends Plugin {
         }
 
         try {
-            final ServerSocket server = new ServerSocket(0, 8, lanAddr);
+            final ServerSocket server = new ServerSocket(0, 32);
+            server.setReuseAddress(true);
             server.setSoTimeout(1500);
             final String token = generateQrToken();
             final int port = server.getLocalPort();
@@ -1760,8 +1890,8 @@ public class TvSystemSettingsPlugin extends Plugin {
             synchronized (qrLock) {
                 qrServerSocket = server;
                 qrServerThread = worker;
-                qrSessionConsumed.set(false);
             }
+            acquireQrWifiLock();
             worker.start();
 
             JSObject res = new JSObject();
@@ -1825,7 +1955,8 @@ public class TvSystemSettingsPlugin extends Plugin {
         if (len >= 12 && (data[4] & 0xff) == 0x66 && (data[5] & 0xff) == 0x74 && (data[6] & 0xff) == 0x79 && (data[7] & 0xff) == 0x70) {
             String brand = new String(data, 8, 4, StandardCharsets.US_ASCII).toLowerCase(Locale.US);
             if ("avif".equals(brand) || "avis".equals(brand)) return "image/avif";
-            if ("heic".equals(brand) || "heix".equals(brand) || "hevc".equals(brand) || "mif1".equals(brand)) {
+            if ("heic".equals(brand) || "heix".equals(brand) || "hevc".equals(brand)
+                || "mif1".equals(brand) || "msf1".equals(brand) || "heif".equals(brand)) {
                 return "image/heic";
             }
             if (contentType != null && contentType.startsWith("image/")) {
@@ -1926,10 +2057,29 @@ public class TvSystemSettingsPlugin extends Plugin {
             + "var pf=document.getElementById('pf'),pm=document.getElementById('pm'),pt=document.getElementById('pt'),pa=document.getElementById('pa'),pb=document.getElementById('pb'),ub=document.getElementById('ub'),st=document.getElementById('st'),picked=[];"
             + "function msg(t,c){st.className='status '+(c||'');st.textContent=t;}"
             + "pf.addEventListener('change',function(){"
-            + "picked=Array.prototype.slice.call(pf.files||[],0,25);"
+            + "picked=Array.prototype.slice.call(pf.files||[],0,50);"
             + "if(picked.length===0){pm.textContent='No photos selected yet.';ub.disabled=true;return;}"
             + "pm.textContent=picked.length+(picked.length===1?' photo selected':' photos selected');ub.disabled=false;msg('');"
             + "});"
+            + "function uploadOne(file,idx,total,hdrTitle,hdrAuthor,hdrAlbum){"
+            + "return new Promise(function(resolve,reject){"
+            + "if(!file||file.size<=0){reject({status:400,error:'Selected photo could not be read on phone.'});return;}"
+            + "if(file.size>50*1024*1024){reject({status:400,error:'Each photo must be under 50 MB.'});return;}"
+            + "var xhr=new XMLHttpRequest();"
+            + "xhr.open('POST','" + safePath + "',true);"
+            + "xhr.timeout=120000;"
+            + "xhr.setRequestHeader('Content-Type',file.type||'application/octet-stream');"
+            + "xhr.setRequestHeader('X-File-Name',encodeURIComponent(file.name||'photo.jpg'));"
+            + "xhr.setRequestHeader('X-Photo-Title',hdrTitle);"
+            + "xhr.setRequestHeader('X-Photo-Author',hdrAuthor);"
+            + "xhr.setRequestHeader('X-Photo-Album',hdrAlbum);"
+            + "xhr.upload.onprogress=function(ev){if(ev&&ev.lengthComputable&&ev.total>0){var pct=Math.min(99,Math.round((ev.loaded*100)/ev.total));msg('Uploading '+idx+' of '+total+' ('+pct+'%)...');}};"
+            + "xhr.onload=function(){var d={};try{d=JSON.parse(xhr.responseText||'{}');}catch(e){}"
+            + "if(xhr.status>=200&&xhr.status<300&&d&&d.ok){resolve(d);}else{reject({status:xhr.status,error:(d&&d.error)||'Upload failed.'});}};"
+            + "xhr.ontimeout=function(){reject({status:0,error:'Upload timed out. Keep phone screen awake and check Wi-Fi.'});};"
+            + "xhr.onerror=function(){reject({status:0,error:'Connection lost or TV dialog closed. Check your Wi-Fi.'});};"
+            + "xhr.send(file);"
+            + "});}"
             + "ub.addEventListener('click',function(){"
             + "if(!picked.length)return;"
             + "ub.disabled=true;pf.disabled=true;"
@@ -1939,26 +2089,43 @@ public class TvSystemSettingsPlugin extends Plugin {
             + "var hdrAlbum=encodeURIComponent((pb.value||'').trim());"
             + "function next(){"
             + "if(idx>=picked.length){"
-            + "pf.disabled=false;ub.disabled=false;pf.value='';picked=[];pm.textContent='Select more photos or return to your TV.';"
+            + "pf.disabled=false;ub.disabled=true;pf.value='';picked=[];pm.textContent='Select more photos or close on your TV when done.';"
             + "if(okCount>0){msg('Uploaded '+okCount+(okCount===1?' photo':' photos')+' to your TV!','ok');}"
             + "return;}"
             + "var file=picked[idx];idx++;"
             + "msg('Uploading '+idx+' of '+picked.length+'...');"
-            + "fetch('" + safePath + "',{method:'POST',headers:{'Content-Type':file.type||'application/octet-stream','X-File-Name':encodeURIComponent(file.name||'photo.jpg'),'X-Photo-Title':hdrTitle,'X-Photo-Author':hdrAuthor,'X-Photo-Album':hdrAlbum},body:file})"
-            + ".then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});})"
-            + ".then(function(res){if(res.ok&&res.d&&res.d.ok){okCount++;next();}"
-            + "else{pf.disabled=false;ub.disabled=false;msg((res.d&&res.d.error)||'Upload failed.','err');}})"
-            + ".catch(function(){pf.disabled=false;ub.disabled=false;msg('Connection lost. Check your Wi-Fi.','err');});"
+            + "uploadOne(file,idx,picked.length,hdrTitle,hdrAuthor,hdrAlbum)"
+            + ".then(function(){okCount++;next();})"
+            + ".catch(function(er){pf.disabled=false;ub.disabled=false;"
+            + "if(er&&(er.status===403||er.status===404||er.status===410)){msg('TV QR dialog was closed. Open QR on TV again if needed.','err');}"
+            + "else{msg((er&&er.error)||'Upload failed.','err');}});"
             + "}"
             + "next();"
             + "});"
             + "</script></body></html>";
     }
 
+    private String readAsciiLineFromStream(InputStream in, int maxLen) throws Exception {
+        ByteArrayOutputStream lineBuf = new ByteArrayOutputStream();
+        int prev = -1;
+        int c;
+        while (lineBuf.size() < maxLen && (c = in.read()) != -1) {
+            if (prev == '\\r' && c == '\\n') {
+                byte[] arr = lineBuf.toByteArray();
+                return new String(arr, 0, Math.max(0, arr.length - 1), StandardCharsets.US_ASCII);
+            }
+            lineBuf.write(c);
+            prev = c;
+        }
+        return null;
+    }
+
     private void handleQrPhotoSocketClient(Socket client, ServerSocket expectedSocket, String expectedToken, String defaultAlbum) {
+        File tempPartFile = null;
+        File finalOutFile = null;
         try {
-            client.setSoTimeout(20000);
-            InputStream rawIn = new BufferedInputStream(client.getInputStream());
+            client.setSoTimeout(120000);
+            InputStream rawIn = new BufferedInputStream(client.getInputStream(), 32768);
             OutputStream out = client.getOutputStream();
 
             ByteArrayOutputStream headerBuf = new ByteArrayOutputStream();
@@ -2002,6 +2169,12 @@ public class TvSystemSettingsPlugin extends Plugin {
             }
 
             if ("GET".equals(method)) {
+                synchronized (qrLock) {
+                    if (qrServerSocket != expectedSocket) {
+                        writeHttpResponse(out, 410, "Gone", "text/plain; charset=utf-8", "TV QR dialog was closed.");
+                        return;
+                    }
+                }
                 writeHttpResponse(out, 200, "OK", "text/html; charset=utf-8", buildQrPhotoUploadPageHtml(expectedToken, defaultAlbum));
                 return;
             }
@@ -2011,12 +2184,14 @@ public class TvSystemSettingsPlugin extends Plugin {
                 return;
             }
 
-            if (qrUploadCount.get() >= 25) {
-                writeHttpResponse(out, 429, "Too Many Requests", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Session upload limit (25 photos) reached.\\"}");
+            if (qrUploadCount.get() >= 200) {
+                writeHttpResponse(out, 429, "Too Many Requests", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Session upload limit (200 photos) reached. Reopen QR dialog to add more.\\"}");
                 return;
             }
 
-            long contentLength = 0;
+            long contentLength = -1;
+            String transferEncoding = "";
+            String expectHeader = "";
             String contentType = "";
             String fileNameHeader = "";
             String photoTitleHeader = "";
@@ -2032,8 +2207,12 @@ public class TvSystemSettingsPlugin extends Plugin {
                     try {
                         contentLength = Long.parseLong(hVal);
                     } catch (NumberFormatException ignored) {
-                        contentLength = -1;
+                        contentLength = -2;
                     }
+                } else if ("transfer-encoding".equals(hName)) {
+                    transferEncoding = hVal.toLowerCase(Locale.US);
+                } else if ("expect".equals(hName)) {
+                    expectHeader = hVal;
                 } else if ("content-type".equals(hName)) {
                     contentType = hVal.toLowerCase(Locale.US);
                 } else if ("x-file-name".equals(hName)) {
@@ -2048,34 +2227,141 @@ public class TvSystemSettingsPlugin extends Plugin {
                 }
             }
 
-            long maxBytes = 20L * 1024L * 1024L;
-            if (contentLength <= 0 || contentLength > maxBytes) {
-                writeHttpResponse(out, 400, "Bad Request", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Each photo must be under 20 MB.\\"}");
+            if ("100-continue".equalsIgnoreCase(expectHeader)) {
+                out.write("HTTP/1.1 100 Continue\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+            }
+
+            boolean isChunked = transferEncoding.contains("chunked");
+            long maxBytes = 50L * 1024L * 1024L;
+            if (!isChunked && (contentLength <= 0 || contentLength > maxBytes)) {
+                writeHttpResponse(out, 400, "Bad Request", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Each photo must be under 50 MB.\\"}");
                 return;
             }
 
-            int expectedLen = (int) contentLength;
-            byte[] bodyBytes = new byte[expectedLen];
-            int readTotal = 0;
-            while (readTotal < expectedLen) {
-                int r = rawIn.read(bodyBytes, readTotal, expectedLen - readTotal);
-                if (r == -1) break;
-                readTotal += r;
+            File dir = getQrUploadsDir();
+            String dirCanonical = dir.getCanonicalPath();
+            long seq = qrUploadSeq.incrementAndGet();
+            tempPartFile = new File(dir, "qr_part_" + System.currentTimeMillis() + "_" + seq + ".tmp");
+            if (!tempPartFile.getCanonicalPath().startsWith(dirCanonical + File.separator)) {
+                writeHttpResponse(out, 400, "Bad Request", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Invalid destination path.\\"}");
+                return;
             }
-            if (readTotal != expectedLen) {
+
+            byte[] headBuf = new byte[64];
+            int headLen = 0;
+            long totalWritten = 0L;
+            byte[] ioBuf = new byte[32768];
+            boolean bodyTooLarge = false;
+            boolean incompleteBody = false;
+
+            try (FileOutputStream fos = new FileOutputStream(tempPartFile)) {
+                if (isChunked) {
+                    while (true) {
+                        String sizeLine = readAsciiLineFromStream(rawIn, 128);
+                        if (sizeLine == null) {
+                            incompleteBody = true;
+                            break;
+                        }
+                        int semi = sizeLine.indexOf(';');
+                        String hexPart = (semi >= 0 ? sizeLine.substring(0, semi) : sizeLine).trim();
+                        if (hexPart.isEmpty()) {
+                            incompleteBody = true;
+                            break;
+                        }
+                        long chunkLen;
+                        try {
+                            chunkLen = Long.parseLong(hexPart, 16);
+                        } catch (NumberFormatException ex) {
+                            incompleteBody = true;
+                            break;
+                        }
+                        if (chunkLen < 0) {
+                            incompleteBody = true;
+                            break;
+                        }
+                        if (chunkLen == 0L) {
+                            // Consume optional trailer lines until empty line
+                            String trailer;
+                            while ((trailer = readAsciiLineFromStream(rawIn, 512)) != null && !trailer.isEmpty()) {
+                                // Drain trailers
+                            }
+                            break;
+                        }
+                        if (totalWritten + chunkLen > maxBytes) {
+                            bodyTooLarge = true;
+                            break;
+                        }
+                        long remainingChunk = chunkLen;
+                        while (remainingChunk > 0) {
+                            int toRead = (int) Math.min(ioBuf.length, remainingChunk);
+                            int r = rawIn.read(ioBuf, 0, toRead);
+                            if (r == -1) {
+                                incompleteBody = true;
+                                break;
+                            }
+                            if (headLen < headBuf.length) {
+                                int copyHead = Math.min(r, headBuf.length - headLen);
+                                System.arraycopy(ioBuf, 0, headBuf, headLen, copyHead);
+                                headLen += copyHead;
+                            }
+                            fos.write(ioBuf, 0, r);
+                            totalWritten += r;
+                            remainingChunk -= r;
+                        }
+                        if (incompleteBody) break;
+                        // Trailing CRLF after chunk data
+                        int c1 = rawIn.read();
+                        int c2 = rawIn.read();
+                        if (c1 != '\\r' || c2 != '\\n') {
+                            incompleteBody = true;
+                            break;
+                        }
+                    }
+                } else {
+                    long remaining = contentLength;
+                    while (remaining > 0) {
+                        int toRead = (int) Math.min(ioBuf.length, remaining);
+                        int r = rawIn.read(ioBuf, 0, toRead);
+                        if (r == -1) {
+                            incompleteBody = true;
+                            break;
+                        }
+                        if (headLen < headBuf.length) {
+                            int copyHead = Math.min(r, headBuf.length - headLen);
+                            System.arraycopy(ioBuf, 0, headBuf, headLen, copyHead);
+                            headLen += copyHead;
+                        }
+                        fos.write(ioBuf, 0, r);
+                        totalWritten += r;
+                        remaining -= r;
+                    }
+                }
+                fos.flush();
+            }
+
+            if (bodyTooLarge || totalWritten > maxBytes) {
+                tempPartFile.delete();
+                writeHttpResponse(out, 400, "Bad Request", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Each photo must be under 50 MB.\\"}");
+                return;
+            }
+            if (incompleteBody || totalWritten <= 0 || (!isChunked && totalWritten != contentLength)) {
+                tempPartFile.delete();
                 writeHttpResponse(out, 400, "Bad Request", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Incomplete image upload.\\"}");
                 return;
             }
 
-            String safeMime = resolveSafeImageMime(contentType, bodyBytes, readTotal);
+            String safeMime = resolveSafeImageMime(contentType, headBuf, headLen);
             if (safeMime == null) {
+                tempPartFile.delete();
                 writeHttpResponse(out, 400, "Bad Request", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Unsupported image format.\\"}");
                 return;
             }
 
             int slot = qrUploadCount.incrementAndGet();
-            if (slot > 25) {
-                writeHttpResponse(out, 429, "Too Many Requests", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Session upload limit (25 photos) reached.\\"}");
+            if (slot > 200) {
+                tempPartFile.delete();
+                writeHttpResponse(out, 429, "Too Many Requests", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Session upload limit (200 photos) reached. Reopen QR dialog to add more.\\"}");
                 return;
             }
 
@@ -2084,23 +2370,30 @@ public class TvSystemSettingsPlugin extends Plugin {
             String cleanTitle = decodeHeaderMeta(photoTitleHeader, 80);
             String cleanAuthor = decodeHeaderMeta(photoAuthorHeader, 64);
             String cleanAlbum = hasAlbumHeader ? decodeHeaderMeta(photoAlbumHeader, 48) : defaultAlbum;
-            File dir = getQrUploadsDir();
-            String dirCanonical = dir.getCanonicalPath();
-            File outFile = new File(dir, "qr_" + System.currentTimeMillis() + "_" + slot + "." + ext);
-            if (!outFile.getCanonicalPath().startsWith(dirCanonical + File.separator)) {
+            finalOutFile = new File(dir, "qr_" + System.currentTimeMillis() + "_" + seq + "." + ext);
+            if (!finalOutFile.getCanonicalPath().startsWith(dirCanonical + File.separator)) {
+                tempPartFile.delete();
                 writeHttpResponse(out, 400, "Bad Request", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Invalid destination path.\\"}");
                 return;
             }
 
-            try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                fos.write(bodyBytes, 0, readTotal);
-                fos.flush();
+            if (!tempPartFile.renameTo(finalOutFile)) {
+                try (FileInputStream fis = new FileInputStream(tempPartFile);
+                     FileOutputStream fos2 = new FileOutputStream(finalOutFile)) {
+                    int nr;
+                    while ((nr = fis.read(ioBuf)) != -1) {
+                        fos2.write(ioBuf, 0, nr);
+                    }
+                    fos2.flush();
+                }
+                tempPartFile.delete();
             }
+            tempPartFile = null;
 
             synchronized (qrLock) {
                 if (qrServerSocket != expectedSocket) {
-                    outFile.delete();
-                    writeHttpResponse(out, 410, "Gone", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Upload session closed.\\"}");
+                    finalOutFile.delete();
+                    writeHttpResponse(out, 410, "Gone", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"TV QR dialog was closed.\\"}");
                     return;
                 }
             }
@@ -2109,7 +2402,7 @@ public class TvSystemSettingsPlugin extends Plugin {
 
             JSObject eventData = new JSObject();
             eventData.put("token", expectedToken);
-            eventData.put("filePath", outFile.getAbsolutePath());
+            eventData.put("filePath", finalOutFile.getAbsolutePath());
             eventData.put("fileName", displayName);
             eventData.put("mimeType", safeMime);
             eventData.put("title", cleanTitle);
@@ -2117,7 +2410,12 @@ public class TvSystemSettingsPlugin extends Plugin {
             eventData.put("album", cleanAlbum);
             notifyListeners("qrPhotoUploaded", eventData);
         } catch (Throwable ignored) {
-            // Client timed out or disconnected
+            if (tempPartFile != null && tempPartFile.exists()) {
+                tempPartFile.delete();
+            }
+            if (finalOutFile != null && finalOutFile.exists()) {
+                finalOutFile.delete();
+            }
         } finally {
             try {
                 client.close();
@@ -2141,7 +2439,8 @@ public class TvSystemSettingsPlugin extends Plugin {
         }
 
         try {
-            final ServerSocket server = new ServerSocket(0, 8, lanAddr);
+            final ServerSocket server = new ServerSocket(0, 32);
+            server.setReuseAddress(true);
             server.setSoTimeout(1500);
             final String token = generateQrToken();
             final int port = server.getLocalPort();
@@ -2167,9 +2466,9 @@ public class TvSystemSettingsPlugin extends Plugin {
             synchronized (qrLock) {
                 qrServerSocket = server;
                 qrServerThread = worker;
-                qrSessionConsumed.set(false);
                 qrUploadCount.set(0);
             }
+            acquireQrWifiLock();
             worker.start();
 
             JSObject res = new JSObject();
@@ -2433,7 +2732,7 @@ public class TvSystemSettingsPlugin extends Plugin {
             + "function updateSendBtn(){var n=Object.keys(sel).filter(function(k){return sel[k];}).length;btnSend.textContent='Send Selected ('+n+')';btnSend.disabled=n===0;}"
             + "function renderGrid(keepScroll){var sy=keepScroll?window.scrollY:0;gridEl.innerHTML='';cntEl.textContent=results.length+' landscape HD results';resCard.style.display=results.length?'block':'none';moreRow.style.display=(results.length&&hasMore)?'flex':'none';results.forEach(function(r){var d=document.createElement('div');d.className='item'+(sel[r.id]?' sel':'');d.innerHTML='<img loading=\\"lazy\\" referrerpolicy=\\"no-referrer\\" alt=\\"\\"><div class=\\"chk\\">'+(sel[r.id]?'✓':'')+'</div><div class=\\"meta\\"><div class=\\"title\\"></div><div class=\\"sub\\"></div></div>';var im=d.querySelector('img');im.onerror=function(){if(r.url&&r.previewUrl&&r.previewUrl.indexOf('data:')!==0&&im.dataset.fb!=='1'&&im.src!==r.url){im.dataset.fb='1';im.src=r.url;}else{im.style.opacity='0.15';}};im.src=r.previewUrl;d.querySelector('.title').textContent=r.title;d.querySelector('.sub').textContent=r.sourceName+' · '+r.width+'×'+r.height+' · '+r.licenseLabel;d.onclick=function(){sel[r.id]=!sel[r.id];renderGrid(true);};gridEl.appendChild(d);});updateSendBtn();if(keepScroll)window.scrollTo(0,sy);}"
             + "btnAll.onclick=function(){var allSel=results.length>0&&results.every(function(r){return sel[r.id];});results.forEach(function(r){sel[r.id]=!allSel;});renderGrid(true);};"
-            + "document.getElementById('btnTv').onclick=function(){var q=cleanTxt(qEl.value,100);if(!q){msg('Enter search keywords first.','err');return;}if(!selSrc.length){msg('Select at least one image source first.','err');return;}if(isQBlocked(q)){msg('No landscape HD matches (1280×720+ at 16:9) found. Try broader keywords.','err');return;}msg('Sending query to TV...');fetch(PATH,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'query',query:q,album:cleanTxt(albEl.value,48),weatherTags:wTags,sources:selSrc})}).then(function(r){return r.json();}).then(function(d){if(d&&d.ok)msg('Sent! Results are now loading on your TV.','ok');else msg((d&&d.error)||'Failed to send.','err');}).catch(function(){msg('Connection lost. Check Wi-Fi.','err');});};"
+            + "document.getElementById('btnTv').onclick=function(){var q=cleanTxt(qEl.value,100);if(!q){msg('Enter search keywords first.','err');return;}if(!selSrc.length){msg('Select at least one image source first.','err');return;}if(isQBlocked(q)){msg('No landscape HD matches (1280×720+ at 16:9) found. Try broader keywords.','err');return;}msg('Sending query to TV...');fetch(PATH,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'query',query:q,album:cleanTxt(albEl.value,48),weatherTags:wTags,sources:selSrc})}).then(function(r){return r.json().catch(function(){return{};}).then(function(d){return{ok:r.ok,status:r.status,d:d};});}).then(function(res){if(res.ok&&res.d&&res.d.ok){msg('Sent! Results are loading on your TV — send another query or close on TV when done.','ok');}else if(res.status===403||res.status===404||res.status===410){msg('TV QR dialog was closed. Open QR on TV again if needed.','err');}else{msg((res.d&&res.d.error)||'Failed to send.','err');}}).catch(function(){msg('Connection lost or TV dialog closed. Check Wi-Fi.','err');});};"
             + "function wmThumb960(raw){var ix=raw.lastIndexOf('/');if(ix<0)return raw;var fn=raw.slice(ix+1).replace(/^[0-9]+px-/,'960px-');return raw.slice(0,ix+1)+fn;}"
             + "function searchWm(q,pg){var off=Math.max(0,pg-1)*24;var u='https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch='+encodeURIComponent(wmSafeQ(q)+' filetype:bitmap filew:>1279')+'&gsrnamespace=6&gsrlimit=24&gsroffset='+off+'&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1920&format=json&origin=*';return fetch(u).then(function(r){return r.json();}).then(function(d){var o=[];Object.values((d&&d.query&&d.query.pages)||{}).forEach(function(p){var info=p.imageinfo&&p.imageinfo[0];if(!info||!isWide(info.width,info.height))return;if(info.mime!=='image/jpeg'&&info.mime!=='image/webp'&&info.mime!=='image/png')return;var lic=normLic(info.extmetadata&&info.extmetadata.LicenseShortName&&info.extmetadata.LicenseShortName.value);if(!lic)return;var raw=httpsUrl((info.thumburl||info.url||'').split('?')[0]);if(!raw)return;var t=cleanTxt(p.title.replace(/^File:/,'').replace(/[.][^.]+$/,'').replace(/_/g,' '),80);if(!t)return;var cr=cleanTxt(info.extmetadata&&info.extmetadata.Artist&&info.extmetadata.Artist.value,64)||'Wikimedia Commons';var sr=info.descriptionurl||raw;if(isUnsafeCand({title:t,url:raw,sourceUrl:sr,creator:cr,sourceName:'Wikimedia Commons',categories:info.extmetadata&&info.extmetadata.Categories&&info.extmetadata.Categories.value,description:info.extmetadata&&info.extmetadata.ImageDescription&&info.extmetadata.ImageDescription.value,objectName:info.extmetadata&&info.extmetadata.ObjectName&&info.extmetadata.ObjectName.value}))return;o.push({id:'wm-'+p.pageid,title:t,creator:cr,licenseLabel:lic,url:raw,previewUrl:raw.indexOf('/thumb/')>=0?wmThumb960(raw):raw,sourceUrl:sr,width:Math.min(info.width,1920),height:Math.round((Math.min(info.width,1920)*info.height)/info.width),sourceName:'Wikimedia Commons'});});return o;}).catch(function(){return [];});}"
             + "function searchOv(q,pg){var u='https://api.openverse.org/v1/images/?q='+encodeURIComponent(q)+'&size=large&license=cc0,pdm,by,by-sa&page='+pg+'&page_size=28&mature=false';return fetch(u).then(function(r){return r.json();}).then(function(d){var o=[];(d&&d.results||[]).forEach(function(e){if(!e||!e.url||!isWide(e.width,e.height))return;var lic=normLic((e.license||'')+' '+(e.license_version||''));if(!lic)return;var t=cleanTxt(e.title,80)||'Openverse Image',cr=cleanTxt(e.creator,64)||'Openverse Contributor',sr=e.foreign_landing_url||e.url;var tgs=Array.isArray(e.tags)?e.tags.map(function(x){return x&&x.name||'';}).filter(Boolean):[];if(isUnsafeCand({title:t,url:e.url,sourceUrl:sr,creator:cr,sourceName:'Openverse',tags:tgs}))return;o.push({id:'ov-'+e.id,title:t,creator:cr,licenseLabel:lic,url:e.url,previewUrl:e.thumbnail||e.url,sourceUrl:sr,width:e.width,height:e.height,sourceName:'Openverse'});});return o;}).catch(function(){return [];});}"
@@ -2450,13 +2749,13 @@ public class TvSystemSettingsPlugin extends Plugin {
             + "function runSearch(q,pg,append,srcs){var tasks=[];if(srcs.indexOf('Wikimedia Commons')>=0)tasks.push(searchWm(q,pg));if(srcs.indexOf('Openverse')>=0)tasks.push(searchOv(q,pg));if(srcs.indexOf('Poly Haven')>=0)tasks.push(searchPh(q,pg));if(srcs.indexOf('NASA Archive')>=0)tasks.push(searchNasa(q,pg));if(srcs.indexOf('Cleveland Museum')>=0)tasks.push(searchCma(q,pg));if(srcs.indexOf('Art Institute of Chicago')>=0)tasks.push(searchArtic(q,pg));Promise.all(tasks).then(function(parts){var seen={},ids={};if(append){results.forEach(function(r){seen[r.url]=true;ids[r.id]=true;});}var fresh=[];var maxL=Math.max.apply(null,parts.map(function(p){return p.length;}).concat([0]));for(var i=0;i<maxL;i++){for(var j=0;j<parts.length;j++){var it=parts[j][i];if(it&&!seen[it.url]&&!ids[it.id]){seen[it.url]=true;ids[it.id]=true;fresh.push(it);if(fresh.length>=44)break;}}if(fresh.length>=44)break;}loadingMore=false;btnMore.disabled=false;btnMore.textContent='More Results';if(append){if(fresh.length){results=results.concat(fresh);curPage=pg;hasMore=true;msg('Added '+fresh.length+' more ('+results.length+' total). Existing ticks kept.','');}else{hasMore=false;msg('Showing all '+results.length+' matching landscape HD images.','');}}else{results=fresh;curPage=1;hasMore=results.length>0;msg(results.length?'Tick images to import, or tap More Results below.':'No landscape HD matches (1280×720+ at 16:9) found. Try broader keywords.',results.length?'':'err');}renderGrid(append);}).catch(function(){loadingMore=false;btnMore.disabled=false;btnMore.textContent='More Results';msg('Search failed. Check your connection and try again.','err');});}"
             + "document.getElementById('btnPhone').onclick=function(){var q=cleanTxt(qEl.value,100);if(!q){msg('Enter search keywords first.','err');return;}if(!selSrc.length){msg('Select at least one image source first.','err');return;}curQuery=q;curSources=selSrc.slice();curPage=1;hasMore=false;loadingMore=false;sel={};results=[];renderGrid(false);if(isQBlocked(q)){msg('No landscape HD matches (1280×720+ at 16:9) found. Try broader keywords.','err');return;}msg('Searching selected archives...');runSearch(q,1,false,curSources);};"
             + "btnMore.onclick=function(){if(!curQuery||!curSources.length||loadingMore||!hasMore)return;loadingMore=true;btnMore.disabled=true;btnMore.textContent='Loading More...';msg('Loading more results...');runSearch(curQuery,curPage+1,true,curSources);};"
-            + "btnSend.onclick=function(){var picked=results.filter(function(r){return sel[r.id];});if(!picked.length)return;btnSend.disabled=true;msg('Importing '+picked.length+' images to TV...');fetch(PATH,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'batch',album:cleanTxt(albEl.value,48),weatherTags:wTags,items:picked})}).then(function(r){return r.json();}).then(function(d){if(d&&d.ok){msg('Added '+picked.length+' image'+(picked.length===1?'':'s')+' to your TV!','ok');}else{btnSend.disabled=false;msg((d&&d.error)||'Failed to import.','err');}}).catch(function(){btnSend.disabled=false;msg('Connection lost. Check Wi-Fi.','err');});};"
+            + "btnSend.onclick=function(){var picked=results.filter(function(r){return sel[r.id];});if(!picked.length)return;btnSend.disabled=true;msg('Importing '+picked.length+' images to TV...');fetch(PATH,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:'batch',album:cleanTxt(albEl.value,48),weatherTags:wTags,items:picked})}).then(function(r){return r.json().catch(function(){return{};}).then(function(d){return{ok:r.ok,status:r.status,d:d};});}).then(function(res){if(res.ok&&res.d&&res.d.ok){sel={};renderGrid(true);msg('Added '+picked.length+' image'+(picked.length===1?'':'s')+' to your TV! Pick more or close on TV when done.','ok');}else if(res.status===403||res.status===404||res.status===410){btnSend.disabled=false;msg('TV QR dialog was closed. Open QR on TV again if needed.','err');}else{btnSend.disabled=false;msg((res.d&&res.d.error)||'Failed to import.','err');}}).catch(function(){btnSend.disabled=false;msg('Connection lost or TV dialog closed. Check Wi-Fi.','err');});};"
             + "</script></body></html>";
     }
 
     private void handleQrImageSearchClient(Socket client, ServerSocket expectedSocket, String expectedToken, String defaultAlbum, String defaultQuery, String defaultSourcesJs) {
         try {
-            client.setSoTimeout(8000);
+            client.setSoTimeout(30000);
             InputStream rawIn = new BufferedInputStream(client.getInputStream());
             OutputStream out = client.getOutputStream();
 
@@ -2501,9 +2800,11 @@ public class TvSystemSettingsPlugin extends Plugin {
             }
 
             if ("GET".equals(method)) {
-                if (qrSessionConsumed.get()) {
-                    writeHttpResponse(out, 410, "Gone", "text/plain; charset=utf-8", "QR search session already completed.");
-                    return;
+                synchronized (qrLock) {
+                    if (qrServerSocket != expectedSocket) {
+                        writeHttpResponse(out, 410, "Gone", "text/plain; charset=utf-8", "TV QR dialog was closed.");
+                        return;
+                    }
                 }
                 writeHttpResponse(out, 200, "OK", "text/html; charset=utf-8", buildQrImageSearchHtml(expectedToken, defaultAlbum, defaultQuery, defaultSourcesJs));
                 return;
@@ -2515,6 +2816,7 @@ public class TvSystemSettingsPlugin extends Plugin {
             }
 
             int contentLength = 0;
+            String expectHeader = "";
             for (int i = 1; i < lines.length; i++) {
                 int colon = lines[i].indexOf(':');
                 if (colon <= 0) continue;
@@ -2526,7 +2828,14 @@ public class TvSystemSettingsPlugin extends Plugin {
                     } catch (NumberFormatException ignored) {
                         contentLength = -1;
                     }
+                } else if ("expect".equals(hName)) {
+                    expectHeader = hVal;
                 }
+            }
+
+            if ("100-continue".equalsIgnoreCase(expectHeader)) {
+                out.write("HTTP/1.1 100 Continue\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
+                out.flush();
             }
 
             if (contentLength <= 0 || contentLength > 262144) {
@@ -2599,10 +2908,6 @@ public class TvSystemSettingsPlugin extends Plugin {
                     writeHttpResponse(out, 400, "Bad Request", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"No valid landscape images found.\\"}");
                     return;
                 }
-                if (!qrSessionConsumed.compareAndSet(false, true)) {
-                    writeHttpResponse(out, 410, "Gone", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"This QR session was already used.\\"}");
-                    return;
-                }
                 eventData.put("mode", "batch");
                 eventData.put("items", cleanItems);
             } else {
@@ -2613,10 +2918,6 @@ public class TvSystemSettingsPlugin extends Plugin {
                 }
                 if (isUnsafeQrQuery(cleanQuery)) {
                     writeHttpResponse(out, 400, "Bad Request", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"No landscape HD matches (1280×720+ at 16:9) found. Try broader keywords.\\"}");
-                    return;
-                }
-                if (!qrSessionConsumed.compareAndSet(false, true)) {
-                    writeHttpResponse(out, 410, "Gone", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"This QR session was already used.\\"}");
                     return;
                 }
                 eventData.put("mode", "query");
@@ -2636,14 +2937,15 @@ public class TvSystemSettingsPlugin extends Plugin {
                 }
             }
 
-            writeHttpResponse(out, 200, "OK", "application/json; charset=utf-8", "{\\"ok\\":true}");
-            notifyListeners("qrImageSearchReceived", eventData);
-
             synchronized (qrLock) {
-                if (qrServerSocket == expectedSocket) {
-                    stopQrPasteInternal();
+                if (qrServerSocket != expectedSocket) {
+                    writeHttpResponse(out, 410, "Gone", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"TV QR dialog was closed.\\"}");
+                    return;
                 }
             }
+
+            writeHttpResponse(out, 200, "OK", "application/json; charset=utf-8", "{\\"ok\\":true}");
+            notifyListeners("qrImageSearchReceived", eventData);
         } catch (Throwable ignored) {
             // Client timed out or disconnected
         } finally {
@@ -2670,7 +2972,8 @@ public class TvSystemSettingsPlugin extends Plugin {
         }
 
         try {
-            final ServerSocket server = new ServerSocket(0, 8, lanAddr);
+            final ServerSocket server = new ServerSocket(0, 32);
+            server.setReuseAddress(true);
             server.setSoTimeout(1500);
             final String token = generateQrToken();
             final int port = server.getLocalPort();
@@ -2696,8 +2999,8 @@ public class TvSystemSettingsPlugin extends Plugin {
             synchronized (qrLock) {
                 qrServerSocket = server;
                 qrServerThread = worker;
-                qrSessionConsumed.set(false);
             }
+            acquireQrWifiLock();
             worker.start();
 
             JSObject res = new JSObject();
@@ -3020,7 +3323,7 @@ public class TvSystemSettingsPlugin extends Plugin {
 
     private void handleQrManageLibraryClient(Socket client, ServerSocket expectedSocket, String expectedToken) {
         try {
-            client.setSoTimeout(12000);
+            client.setSoTimeout(30000);
             InputStream rawIn = new BufferedInputStream(client.getInputStream());
             OutputStream out = client.getOutputStream();
 
@@ -3122,6 +3425,7 @@ public class TvSystemSettingsPlugin extends Plugin {
             }
 
             int contentLength = 0;
+            String expectHeader = "";
             for (int i = 1; i < lines.length; i++) {
                 int colon = lines[i].indexOf(':');
                 if (colon <= 0) continue;
@@ -3133,7 +3437,14 @@ public class TvSystemSettingsPlugin extends Plugin {
                     } catch (NumberFormatException ignored) {
                         contentLength = -1;
                     }
+                } else if ("expect".equals(hName)) {
+                    expectHeader = hVal;
                 }
+            }
+
+            if ("100-continue".equalsIgnoreCase(expectHeader)) {
+                out.write("HTTP/1.1 100 Continue\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
+                out.flush();
             }
 
             if (contentLength <= 0 || contentLength > 524288) {
@@ -3301,7 +3612,8 @@ public class TvSystemSettingsPlugin extends Plugin {
         }
 
         try {
-            final ServerSocket server = new ServerSocket(0, 8, lanAddr);
+            final ServerSocket server = new ServerSocket(0, 32);
+            server.setReuseAddress(true);
             server.setSoTimeout(1500);
             final String token = generateQrToken();
             final int port = server.getLocalPort();
@@ -3333,8 +3645,8 @@ public class TvSystemSettingsPlugin extends Plugin {
             synchronized (qrLock) {
                 qrServerSocket = server;
                 qrServerThread = worker;
-                qrSessionConsumed.set(false);
             }
+            acquireQrWifiLock();
             worker.start();
 
             JSObject res = new JSObject();

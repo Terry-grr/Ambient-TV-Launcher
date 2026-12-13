@@ -369,9 +369,9 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
       />
 
       {/* Slide-out Right-Edge Weather Drawer (slim TV-proportioned width, 10-foot typography) */}
-      <aside className="tv-surface relative z-10 flex h-full w-[min(88vw,460px)] flex-col border-l border-white/15 bg-[#0C0F16]/88 p-4 shadow-2xl backdrop-blur-2xl sm:w-[min(48vw,470px)] sm:p-6">
+      <aside className="tv-surface relative z-10 flex h-full w-[min(88vw,460px)] flex-col border-l border-white/15 bg-[#0C0F16]/88 p-3 shadow-2xl backdrop-blur-2xl sm:w-[min(48vw,470px)] sm:p-4">
         {/* Header Bar */}
-        <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3.5">
+        <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-2.5">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-xs text-white/60 sm:text-sm">
               <span>Weather Forecast</span>
@@ -397,7 +397,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
               onMouseEnter={() => onFocusChange({ section: 'header', index: 0 })}
               onFocus={() => onFocusChange({ section: 'header', index: 0 })}
               onClick={onRefresh}
-              className={`min-h-[42px] rounded-xl border px-3 text-xs font-medium transition-colors focus-visible:outline-none sm:text-sm ${
+              className={`min-h-[36px] rounded-xl border px-3 text-xs font-medium transition-colors focus-visible:outline-none sm:text-sm ${
                 focus.section === 'header' && focus.index === 0
                   ? 'border-white bg-white/18 text-white'
                   : 'border-white/12 bg-white/5 text-white/80 hover:bg-white/15 hover:text-white'
@@ -414,7 +414,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
               onFocus={() => onFocusChange({ section: 'header', index: 1 })}
               onClick={onClose}
               aria-label="Close Weather Drawer"
-              className={`flex min-h-[42px] min-w-[42px] items-center justify-center rounded-xl border transition-colors focus-visible:outline-none ${
+              className={`flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl border transition-colors focus-visible:outline-none ${
                 focus.section === 'header' && focus.index === 1
                   ? 'border-white bg-white/18 text-white'
                   : 'border-white/12 bg-white/5 text-white/80 hover:bg-white/15 hover:text-white'
@@ -428,7 +428,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
         {/* Scrollable Content */}
         <div
           ref={scrollBodyRef}
-          className="no-scrollbar mt-3 flex-1 space-y-3.5 overflow-y-auto pr-0.5"
+          className="no-scrollbar mt-2 flex-1 space-y-2.5 overflow-y-auto pr-0.5"
         >
           {/* Weather Warning (expandable official CAP advisory when MetService/NWS alerts exist) or plain-text note */}
           {officialAlerts.length > 0 && primaryAlert ? (
@@ -443,7 +443,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
                   onFocusChange({ section: 'alert', index: 0 });
                   toggleAlertExpanded();
                 }}
-                className={`flex min-h-[46px] w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left text-xs font-medium transition-all focus-visible:outline-none sm:text-sm ${
+                className={`flex min-h-[40px] w-full items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left text-xs font-medium transition-all focus-visible:outline-none sm:text-sm ${
                   focus.section === 'alert'
                     ? isRedWarning
                       ? 'border-white bg-red-500/25 text-red-100 shadow-[0_0_0_1px_rgba(255,255,255,0.65)]'
@@ -497,7 +497,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
               {alertExpanded && (
                 <div
                   ref={alertDetailRef}
-                  className="space-y-3 rounded-xl border border-white/15 bg-white/[0.06] p-3.5 text-xs sm:text-sm"
+                  className="space-y-2 rounded-xl border border-white/15 bg-white/[0.06] p-2.5 text-xs sm:text-sm"
                 >
                   {officialAlerts.map((alert, idx) => {
                     const alertRed =
@@ -509,7 +509,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
                       <div
                         key={alert.id}
                         className={
-                          idx > 0 ? 'space-y-2 border-t border-white/10 pt-3' : 'space-y-2'
+                          idx > 0 ? 'space-y-1.5 border-t border-white/10 pt-2' : 'space-y-1.5'
                         }
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -588,8 +588,8 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
 
           {/* Current Summary Card */}
           {weather.current ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3">
-              <div className="flex items-center gap-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5">
+              <div className="flex items-center gap-3">
                 {renderWeatherIcon(
                   weather.current.weatherCode,
                   32,
@@ -621,14 +621,14 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
               </div>
             </div>
           ) : weather.error ? (
-            <div className="rounded-xl border border-white/10 bg-white/[0.04] px-3.5 py-3 text-xs text-amber-300 sm:text-sm">
+            <div className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5 text-xs text-amber-300 sm:text-sm">
               {weather.error}
             </div>
           ) : null}
 
           {/* Row 1: Next 24 Hours (7 visible cards across TV drawer, horizontal scroll) */}
           <section aria-label="Hourly Forecast">
-            <div className="mb-2 flex items-center justify-between">
+            <div className="mb-1.5 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <h3 className="text-xs font-semibold text-white sm:text-sm">Next 24 Hours</h3>
                 <span aria-hidden="true" className="text-xs text-white/35">
@@ -678,7 +678,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
                       onFocusChange({ section: 'hourly', index: idx });
                       toggleExpandedForecast('hourly', idx);
                     }}
-                    className={`flex min-h-[96px] flex-[0_0_calc((100%-1.5rem)/5)] snap-start flex-col items-center justify-between rounded-xl border p-1.5 text-center transition-all min-[390px]:flex-[0_0_calc((100%-2.25rem)/7)] ${
+                    className={`flex min-h-[88px] flex-[0_0_calc((100%-1.5rem)/5)] snap-start flex-col items-center justify-between rounded-xl border p-1.5 text-center transition-all min-[390px]:flex-[0_0_calc((100%-2.25rem)/7)] ${
                       isFocused
                         ? 'border-white bg-white/16 shadow-[0_0_0_1px_rgba(255,255,255,0.65)]'
                         : isExpanded
@@ -714,9 +714,9 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
             {expandedHourSlot && (
               <div
                 ref={expandedDetailRef}
-                className="mt-2 rounded-xl border border-white/15 bg-white/[0.06] p-3.5"
+                className="mt-1.5 rounded-xl border border-white/15 bg-white/[0.06] p-2.5"
               >
-                <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-2.5">
+                <div className="flex items-start justify-between gap-2.5 border-b border-white/10 pb-2">
                   <div className="flex items-center gap-3">
                     {renderWeatherIcon(
                       expandedHourSlot.weatherCode,
@@ -766,8 +766,8 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
                   </button>
                 </div>
 
-                <div className="mt-2.5 grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
-                  <div className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2">
+                <div className="mt-2 grid grid-cols-2 gap-1.5 text-xs sm:grid-cols-3">
+                  <div className="rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5">
                     <div className="flex items-center gap-1.5 text-white/55">
                       <Droplets size={12} aria-hidden="true" />
                       <span>Precipitation</span>
@@ -848,7 +848,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
 
           {/* Row 2: Next 7 Days */}
           <section aria-label="7-Day Weather Forecast">
-            <div className="mb-2 flex items-center gap-2">
+            <div className="mb-1.5 flex items-center gap-2">
               <h3 className="text-xs font-semibold text-white sm:text-sm">Next 7 Days</h3>
               <span aria-hidden="true" className="text-xs text-white/35">
                 ·
@@ -876,7 +876,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
                       onFocusChange({ section: 'daily', index: idx });
                       toggleExpandedForecast('daily', idx);
                     }}
-                    className={`flex min-h-[108px] flex-col items-center justify-between rounded-xl border p-1.5 text-center transition-all max-[359px]:min-w-[54px] ${
+                    className={`flex min-h-[98px] flex-col items-center justify-between rounded-xl border p-1.5 text-center transition-all max-[359px]:min-w-[54px] ${
                       isFocused
                         ? 'border-white bg-white/16 shadow-[0_0_0_1px_rgba(255,255,255,0.65)]'
                         : isExpanded
@@ -913,9 +913,9 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
             {expandedDaySlot && (
               <div
                 ref={expandedDetailRef}
-                className="mt-2 rounded-xl border border-white/15 bg-white/[0.06] p-3.5"
+                className="mt-1.5 rounded-xl border border-white/15 bg-white/[0.06] p-2.5"
               >
-                <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-2.5">
+                <div className="flex items-start justify-between gap-2.5 border-b border-white/10 pb-2">
                   <div className="flex items-center gap-3">
                     {renderWeatherIcon(
                       expandedDaySlot.weatherCode,
@@ -963,8 +963,8 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
                   </button>
                 </div>
 
-                <div className="mt-2.5 grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
-                  <div className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-2">
+                <div className="mt-2 grid grid-cols-2 gap-1.5 text-xs sm:grid-cols-3">
+                  <div className="rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5">
                     <div className="flex items-center gap-1.5 text-white/55">
                       <Droplets size={12} aria-hidden="true" />
                       <span>Precipitation</span>
@@ -1041,7 +1041,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
           </section>
 
           {/* Location & Weather Preferences */}
-          <section className="space-y-3 border-t border-white/10 pt-3.5">
+          <section className="space-y-2 border-t border-white/10 pt-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-white sm:text-sm">Location & Weather Sync</span>
               <button
@@ -1055,7 +1055,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
                   onFocusChange({ section: 'controls', index: 0 });
                   onUseGps();
                 }}
-                className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors focus-visible:outline-none sm:text-sm ${
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors focus-visible:outline-none sm:text-sm ${
                   focus.section === 'controls' && focus.index === 0
                     ? 'border-white bg-white/18 text-white'
                     : 'border-white/15 bg-white/8 text-white hover:bg-white/15'
@@ -1103,7 +1103,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
                 onChange={(e) => setCityQuery(e.target.value)}
                 placeholder="Search manual fallback city…"
                 aria-label="Search manual fallback city"
-                className={`min-h-[44px] flex-1 rounded-xl border bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:outline-none sm:text-sm ${
+                className={`min-h-[38px] flex-1 rounded-xl border bg-black/40 px-3 text-xs text-white placeholder:text-white/40 focus:outline-none sm:text-sm ${
                   focus.section === 'controls' && focus.index === 1
                     ? 'border-white'
                     : 'border-white/15 focus:border-white/40'
@@ -1123,7 +1123,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
                   void handleSearch();
                 }}
                 aria-label="Search city"
-                className={`flex min-h-[44px] min-w-[46px] items-center justify-center rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90 focus-visible:outline-none sm:text-sm ${
+                className={`flex min-h-[38px] min-w-[42px] items-center justify-center rounded-xl bg-white px-3 text-xs font-semibold text-[#07080A] hover:bg-white/90 focus-visible:outline-none sm:text-sm ${
                   focus.section === 'controls' && focus.index === 2
                     ? 'ring-2 ring-white ring-offset-2 ring-offset-[#0C0F16]'
                     : ''
@@ -1136,7 +1136,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
             {searchError && <p className="text-xs text-amber-300 sm:text-sm">{searchError}</p>}
 
             {results.length > 0 && (
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 {results.map((city, i) => (
                   <button
                     key={`${city.name}-${city.latitude}-${i}`}
@@ -1150,7 +1150,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
                       setResults([]);
                       setCityQuery('');
                     }}
-                    className="flex min-h-[44px] w-full items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3.5 text-left text-xs text-white hover:bg-white/15 focus:border-white focus:bg-white/15 focus:outline-none sm:text-sm"
+                    className="flex min-h-[38px] w-full items-center justify-between rounded-xl border border-white/10 bg-white/5 px-3 text-left text-xs text-white hover:bg-white/15 focus:border-white focus:bg-white/15 focus:outline-none sm:text-sm"
                   >
                     <span className="font-medium">{city.name}</span>
                     <span className="text-white/55">
@@ -1173,7 +1173,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
                   onFocusChange({ section: 'controls', index: 3 });
                   onToggleSyncBackground();
                 }}
-                className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 text-xs transition-colors focus-visible:outline-none sm:text-sm ${
+                className={`flex min-h-[38px] items-center justify-between gap-2 rounded-xl border px-3 text-xs transition-colors focus-visible:outline-none sm:text-sm ${
                   focus.section === 'controls' && focus.index === 3
                     ? 'border-white bg-white/18 text-white'
                     : 'border-white/12 bg-white/6 text-white/85 hover:bg-white/12'
@@ -1196,7 +1196,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
                   onFocusChange({ section: 'controls', index: 4 });
                   onToggleEnabled();
                 }}
-                className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 text-xs transition-colors focus-visible:outline-none sm:text-sm ${
+                className={`flex min-h-[38px] items-center justify-between gap-2 rounded-xl border px-3 text-xs transition-colors focus-visible:outline-none sm:text-sm ${
                   focus.section === 'controls' && focus.index === 4
                     ? 'border-white bg-white/18 text-white'
                     : 'border-white/12 bg-white/6 text-white/85 hover:bg-white/12'

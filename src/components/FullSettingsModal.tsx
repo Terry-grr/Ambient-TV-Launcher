@@ -855,27 +855,27 @@ export const FullSettingsModal = forwardRef<
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 px-4 pt-[7vh] pb-[7vh] backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 px-3 pt-[3.5vh] pb-[3.5vh] backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label="Full Launcher Settings"
       data-react-focus-managed="true"
     >
-      <div className="tv-surface flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-white/15 bg-[#0F121A]/95 shadow-2xl backdrop-blur-2xl">
+      <div className="tv-surface flex max-h-[93vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0F121A]/95 shadow-2xl backdrop-blur-2xl sm:rounded-3xl">
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-white/10 px-5 py-3.5 sm:px-6 sm:py-4">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-2.5 sm:px-5">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <img
               src="/ambient-tv-icon.svg"
               alt=""
               aria-hidden="true"
-              className="h-8 w-8 shrink-0"
+              className="h-7 w-7 shrink-0"
             />
             <div className="min-w-0 flex-1">
               <h2 className="font-display truncate text-base font-semibold text-white sm:text-lg">
                 Launcher Settings
               </h2>
-              <p className="mt-0.5 truncate text-xs text-white/60">
+              <p className="truncate text-xs text-white/60">
                 Display, weather, background albums & GitHub updates
               </p>
             </div>
@@ -891,14 +891,14 @@ export const FullSettingsModal = forwardRef<
               onClose();
             }}
             aria-label="Close Launcher Settings"
-            className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
+            className="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
           >
             <X size={18} />
           </button>
         </div>
 
-        {/* Navigation Tabs (wraps cleanly so tabs & glowing selection halo never clip) */}
-        <div className="flex shrink-0 flex-wrap gap-2.5 border-b border-white/10 px-5 py-3 sm:px-6">
+        {/* Navigation Tabs */}
+        <div className="flex shrink-0 flex-wrap gap-1.5 border-b border-white/10 px-4 py-2 sm:px-5">
           {tabs.map((t) => {
             const Icon = t.icon;
             const active = tab === t.id;
@@ -919,7 +919,7 @@ export const FullSettingsModal = forwardRef<
                     onTabChange(t.id);
                   }
                 }}
-                className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1 text-xs font-medium whitespace-nowrap transition-colors sm:text-sm ${
+                className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors sm:text-sm ${
                   active
                     ? 'bg-white font-semibold text-[#07080A]'
                     : 'bg-white/6 text-white/75 hover:bg-white/12 hover:text-white'
@@ -932,12 +932,12 @@ export const FullSettingsModal = forwardRef<
           })}
         </div>
 
-        {/* Tab Body (inner p-4 sm:p-5 guarantees equal bottom spacing across overflow scroll) */}
+        {/* Tab Body */}
         <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto">
-          <div className="p-4 sm:p-5">
+          <div className="p-3 sm:p-3.5">
           {tab === 'display' && (
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium text-white">Show Clock</div>
                   <div className="mt-0.5 text-xs text-white/60">
@@ -963,7 +963,7 @@ export const FullSettingsModal = forwardRef<
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium text-white">Clock Format</div>
                   <div className="mt-0.5 text-xs text-white/60">
@@ -984,7 +984,7 @@ export const FullSettingsModal = forwardRef<
                           setFocus(controlId);
                           onUpdateSettings({ clockFormat: fmt });
                         }}
-                        className={`min-h-[36px] scroll-my-3 rounded-xl px-3 text-xs font-semibold uppercase ${
+                        className={`min-h-[34px] scroll-my-3 rounded-xl px-3 text-xs font-semibold uppercase ${
                           settings.clockFormat === fmt
                             ? 'bg-white text-[#07080A]'
                             : 'border border-white/15 bg-white/5 text-white/75'
@@ -997,14 +997,14 @@ export const FullSettingsModal = forwardRef<
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
                 <div className="text-sm font-medium text-white">
                   Selection Aura
                 </div>
                 <div className="mt-0.5 text-xs text-white/60">
                   Border glow intensity when navigating tiles (unwraps and wraps between items)
                 </div>
-                <div className="mt-2.5 grid grid-cols-3 gap-2">
+                <div className="mt-2 grid grid-cols-3 gap-1.5">
                   {(['subtle', 'balanced', 'vivid'] as FerrofluidIntensity[]).map(
                     (level) => {
                       const controlId = `fs-display-aura-${level}`;
@@ -1033,7 +1033,7 @@ export const FullSettingsModal = forwardRef<
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
                 <div className="flex items-center justify-between text-sm">
                   <span className="font-medium text-white">Animation Quality</span>
                   <span className="text-xs font-semibold text-white/85">
@@ -1068,7 +1068,7 @@ export const FullSettingsModal = forwardRef<
                     });
                   }}
                   aria-label="Animation quality"
-                  className="mt-2.5 h-2 w-full scroll-my-3 accent-white"
+                  className="mt-2 h-2 w-full scroll-my-3 accent-white"
                 />
                 <div className="mt-1 flex items-center justify-between text-[11px] text-white/55">
                   {ANIMATION_QUALITY_STEPS.map((stepKey) => (
@@ -1086,7 +1086,7 @@ export const FullSettingsModal = forwardRef<
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
                 <div className="flex items-center justify-between text-sm">
                   <span className="font-medium text-white">
                     Backdrop Legibility Scrim
@@ -1109,11 +1109,11 @@ export const FullSettingsModal = forwardRef<
                     })
                   }
                   aria-label="Backdrop legibility scrim"
-                  className="mt-2 h-2 w-full scroll-my-3 accent-white"
+                  className="mt-1.5 h-2 w-full scroll-my-3 accent-white"
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium text-white">
                     On-Screen Touch D-Pad Remote
@@ -1133,7 +1133,7 @@ export const FullSettingsModal = forwardRef<
                       showTouchRemote: !settings.showTouchRemote,
                     });
                   }}
-                  className={`min-h-[36px] shrink-0 scroll-my-3 rounded-xl px-3.5 text-xs font-semibold ${
+                  className={`min-h-[34px] shrink-0 scroll-my-3 rounded-xl px-3.5 text-xs font-semibold ${
                     settings.showTouchRemote
                       ? 'bg-white text-[#07080A]'
                       : 'border border-white/15 bg-white/8 text-white'
@@ -1146,8 +1146,8 @@ export const FullSettingsModal = forwardRef<
           )}
 
           {tab === 'weather' && (
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium text-white">
                     Top-Right Weather Forecast
@@ -1166,7 +1166,7 @@ export const FullSettingsModal = forwardRef<
                     setFocus('fs-weather-enabled');
                     onToggleWeather();
                   }}
-                  className={`min-h-[36px] shrink-0 rounded-xl px-3.5 text-xs font-semibold ${
+                  className={`min-h-[34px] shrink-0 rounded-xl px-3.5 text-xs font-semibold ${
                     weather.enabled
                       ? 'bg-white text-[#07080A]'
                       : 'border border-white/15 bg-white/8 text-white'
@@ -1176,7 +1176,7 @@ export const FullSettingsModal = forwardRef<
                 </button>
               </div>
 
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium text-white">
                     Sync Background to Weather
@@ -1196,7 +1196,7 @@ export const FullSettingsModal = forwardRef<
                       syncBackgroundToWeather: !settings.syncBackgroundToWeather,
                     });
                   }}
-                  className={`min-h-[36px] shrink-0 rounded-xl px-3.5 text-xs font-semibold ${
+                  className={`min-h-[34px] shrink-0 rounded-xl px-3.5 text-xs font-semibold ${
                     settings.syncBackgroundToWeather
                       ? 'bg-white text-[#07080A]'
                       : 'border border-white/15 bg-white/8 text-white'
@@ -1206,11 +1206,11 @@ export const FullSettingsModal = forwardRef<
                 </button>
               </div>
 
-              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
                 <div className="text-sm font-medium text-white">
                   Active Location: {weather.activeLocationLabel}
                 </div>
-                <p className="mt-1 text-xs text-white/65">
+                <p className="mt-0.5 text-xs text-white/65">
                   Uses browser GPS automatically with manual city search fallback.
                 </p>
                 <button
@@ -1222,13 +1222,13 @@ export const FullSettingsModal = forwardRef<
                     setFocus('fs-weather-configure');
                     onOpenWeatherModal();
                   }}
-                  className="mt-2.5 min-h-[38px] rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+                  className="mt-2 min-h-[34px] rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
                 >
                   Configure GPS / Manual City & View 4h Forecast
                 </button>
               </div>
 
-              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
                 <div className="text-sm font-medium text-white">
                   Regional CAP Warning Feed (Optional)
                 </div>
@@ -1375,9 +1375,9 @@ export const FullSettingsModal = forwardRef<
               previewWallpaper.imageUrl
             );
             return (
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center gap-3.5 rounded-2xl border border-white/12 bg-black/40 p-3 sm:flex-nowrap">
-                <div className="aspect-video w-36 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-black/50 sm:w-44">
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-white/12 bg-black/40 p-2.5 sm:flex-nowrap">
+                <div className="aspect-video w-32 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-black/50 sm:w-40">
                   {previewDisplayUrl ? (
                     <img
                       src={previewDisplayUrl}
@@ -1423,13 +1423,13 @@ export const FullSettingsModal = forwardRef<
                     setFocus('fs-albums-manage');
                     onOpenAlbumPicker();
                   }}
-                  className="min-h-[38px] shrink-0 rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+                  className="min-h-[34px] shrink-0 rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
                 >
                   Manage Albums
                 </button>
               </div>
 
-              <div className="flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium text-white">
                     Sync Background to Weather
@@ -1449,7 +1449,7 @@ export const FullSettingsModal = forwardRef<
                       syncBackgroundToWeather: !settings.syncBackgroundToWeather,
                     });
                   }}
-                  className={`min-h-[36px] shrink-0 rounded-xl px-3.5 text-xs font-semibold ${
+                  className={`min-h-[34px] shrink-0 rounded-xl px-3.5 text-xs font-semibold ${
                     settings.syncBackgroundToWeather
                       ? 'bg-white text-[#07080A]'
                       : 'border border-white/15 bg-white/8 text-white'
@@ -1463,27 +1463,27 @@ export const FullSettingsModal = forwardRef<
           })()}
 
           {tab === 'apps' && (
-            <div className="space-y-2.5">
-              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3.5">
+            <div className="space-y-2">
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
                 <div className="text-sm font-medium text-white">
                   Installed Apps ({apps.length})
                 </div>
-                <p className="mt-1 text-xs text-white/65">
+                <p className="mt-0.5 text-xs text-white/65">
                   The first 5 apps in your Apps Drawer automatically appear on the
                   Default Home screen. Hold OK on any app to move, inspect, or
                   uninstall it.
                 </p>
                 {isNativeAndroid && nativeAppsError && (
-                  <div className="mt-2.5 rounded-xl border border-amber-400/35 bg-amber-500/12 px-3 py-2 text-xs text-amber-200">
+                  <div className="mt-2 rounded-xl border border-amber-400/35 bg-amber-500/12 px-2.5 py-1.5 text-xs text-amber-200">
                     {nativeAppsError}
                   </div>
                 )}
                 {isNativeAndroid && !nativeAppsError && apps.length === 0 && !nativeAppsLoading && (
-                  <div className="mt-2.5 rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-xs text-white/75">
+                  <div className="mt-2 rounded-xl border border-white/15 bg-black/30 px-2.5 py-1.5 text-xs text-white/75">
                     No launchable Android TV apps returned yet. Try refreshing below.
                   </div>
                 )}
-                <div className="mt-3 flex flex-wrap gap-2">
+                <div className="mt-2.5 flex flex-wrap gap-2">
                   <button
                     ref={setControlRef('fs-apps-drawer')}
                     type="button"
@@ -1493,7 +1493,7 @@ export const FullSettingsModal = forwardRef<
                       setFocus('fs-apps-drawer');
                       onOpenAppsEditMode();
                     }}
-                    className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+                    className="inline-flex min-h-[34px] items-center gap-2 rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
                   >
                     <span>Open Apps Drawer</span>
                   </button>
@@ -1510,7 +1510,7 @@ export const FullSettingsModal = forwardRef<
                           setFocus('fs-apps-action');
                           onRefreshNativeApps();
                         }}
-                        className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 text-xs font-medium text-white hover:bg-white/18 disabled:opacity-60"
+                        className="inline-flex min-h-[34px] items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3.5 text-xs font-medium text-white hover:bg-white/18 disabled:opacity-60"
                       >
                         <RefreshCw
                           size={14}
@@ -1533,7 +1533,7 @@ export const FullSettingsModal = forwardRef<
                         setFocus('fs-apps-action');
                         onRestoreDefaultApps();
                       }}
-                      className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 text-xs font-medium text-white hover:bg-white/18"
+                      className="inline-flex min-h-[34px] items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-3.5 text-xs font-medium text-white hover:bg-white/18"
                     >
                       <RotateCcw size={14} />
                       <span>Restore Default Apps & Order</span>
@@ -1545,18 +1545,18 @@ export const FullSettingsModal = forwardRef<
           )}
 
           {tab === 'github' && (
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-white/[0.04] p-3">
-                <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <img
                     src="/ambient-tv-icon.svg"
                     alt=""
                     aria-hidden="true"
-                    className="h-9 w-9 shrink-0"
+                    className="h-8 w-8 shrink-0"
                   />
                   <div className="min-w-0 flex-1">
                     <div className="text-xs text-white/55">Installed Version</div>
-                    <div className="font-display mt-0.5 text-base font-semibold text-white tabular-nums sm:text-lg">
+                    <div className="font-display text-base font-semibold text-white tabular-nums sm:text-lg">
                       v{installedVersion}
                     </div>
                   </div>
@@ -1571,7 +1571,7 @@ export const FullSettingsModal = forwardRef<
                     setFocus('fs-github-check');
                     void handleCheckUpdates();
                   }}
-                  className="inline-flex min-h-[38px] shrink-0 scroll-my-3 items-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90 disabled:opacity-60"
+                  className="inline-flex min-h-[34px] shrink-0 scroll-my-3 items-center gap-2 rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90 disabled:opacity-60"
                 >
                   <RefreshCw
                     size={14}
@@ -1583,7 +1583,7 @@ export const FullSettingsModal = forwardRef<
                 </button>
               </div>
 
-              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+              <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
                 <label
                   htmlFor="github-release-repo"
                   className="block text-xs font-semibold text-white"
@@ -1612,7 +1612,7 @@ export const FullSettingsModal = forwardRef<
                     }}
                     onChange={(e) => setRepoInput(e.target.value)}
                     placeholder="username/ambient-tv-releases"
-                    className="min-h-[38px] flex-1 scroll-my-4 rounded-xl border border-white/15 bg-black/40 px-3 text-xs text-white placeholder:text-white/40 focus:border-white/40 focus:outline-none sm:text-sm"
+                    className="min-h-[36px] flex-1 scroll-my-4 rounded-xl border border-white/15 bg-black/40 px-3 text-xs text-white placeholder:text-white/40 focus:border-white/40 focus:outline-none sm:text-sm"
                   />
                   <button
                     ref={setControlRef('fs-github-repo-save')}
@@ -1632,7 +1632,7 @@ export const FullSettingsModal = forwardRef<
                       setRepoInput(slug);
                       onUpdateSettings({ publicReleaseRepo: slug });
                     }}
-                    className="min-h-[38px] shrink-0 scroll-my-4 rounded-xl border border-white/15 bg-white/10 px-4 text-xs font-medium text-white hover:bg-white/20"
+                    className="min-h-[36px] shrink-0 scroll-my-4 rounded-xl border border-white/15 bg-white/10 px-3.5 text-xs font-medium text-white hover:bg-white/20"
                   >
                     Save
                   </button>
@@ -1640,13 +1640,13 @@ export const FullSettingsModal = forwardRef<
               </div>
 
               {updateError && (
-                <div className="rounded-2xl border border-amber-400/35 bg-amber-500/12 p-3 text-xs text-amber-200">
+                <div className="rounded-xl border border-amber-400/35 bg-amber-500/12 p-2.5 text-xs text-amber-200">
                   {updateError}
                 </div>
               )}
 
               {latestRelease && (
-                <div className="rounded-2xl border border-white/15 bg-black/35 p-3">
+                <div className="rounded-xl border border-white/15 bg-black/35 p-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <CheckCircle2
@@ -1948,22 +1948,30 @@ export const FullSettingsModal = forwardRef<
               type: 'ok',
               message: 'Pasted from phone — review the URL and select Save Feed to verify and apply.',
             });
-            setFocus('fs-weather-cap-save');
-            requestAnimationFrame(() =>
-              capSaveBtnRef.current?.focus({ preventScroll: true })
-            );
           }}
-          onClose={() => {
+          onClose={(receivedCount = 0) => {
             setShowCapQrModal(false);
-            requestAnimationFrame(() => {
-              if (
-                document.activeElement === document.body ||
-                !document.activeElement
-              ) {
-                setFocus('fs-weather-cap-qr');
-                capQrBtnRef.current?.focus({ preventScroll: true });
-              }
-            });
+            if (receivedCount > 0) {
+              setFocus('fs-weather-cap-save');
+              requestAnimationFrame(() => {
+                if (
+                  document.activeElement === document.body ||
+                  !document.activeElement
+                ) {
+                  capSaveBtnRef.current?.focus({ preventScroll: true });
+                }
+              });
+            } else {
+              setFocus('fs-weather-cap-qr');
+              requestAnimationFrame(() => {
+                if (
+                  document.activeElement === document.body ||
+                  !document.activeElement
+                ) {
+                  capQrBtnRef.current?.focus({ preventScroll: true });
+                }
+              });
+            }
           }}
         />
       )}

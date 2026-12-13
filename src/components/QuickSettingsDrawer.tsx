@@ -523,9 +523,9 @@ export const QuickSettingsDrawer = forwardRef<
         {/* Compact Slide-out Quick Settings Drawer */}
         <aside
           ref={asideRef}
-          className="tv-surface relative z-10 flex h-full w-[min(84vw,340px)] flex-col border-r border-white/15 bg-[#0C0F16]/88 p-4 shadow-2xl backdrop-blur-2xl sm:w-[min(36vw,350px)] sm:p-5"
+          className="tv-surface relative z-10 flex h-full w-[min(84vw,340px)] flex-col border-r border-white/15 bg-[#0C0F16]/88 p-3 shadow-2xl backdrop-blur-2xl sm:w-[min(36vw,350px)] sm:p-3.5"
         >
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 pb-3">
+          <div className="flex shrink-0 items-center justify-between gap-2.5 border-b border-white/10 pb-2.5">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <img
                 src="/ambient-tv-icon.svg"
@@ -548,7 +548,7 @@ export const QuickSettingsDrawer = forwardRef<
               onFocus={() => handleControlFocus('qs-close', null)}
               onClick={onClose}
               aria-label="Close Quick Settings"
-              className={`flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl border transition-colors focus:outline-none ${
+              className={`flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl border transition-colors focus:outline-none ${
                 focusedControlId === 'qs-close'
                   ? 'border-white bg-white/20 text-white ring-2 ring-white/80'
                   : 'border-white/12 bg-white/5 text-white/80 hover:bg-white/15 hover:text-white'
@@ -561,7 +561,7 @@ export const QuickSettingsDrawer = forwardRef<
           {/* Scrollable Quick Settings List with Selection Aura */}
           <div
             ref={listRef}
-            className="no-scrollbar relative -mx-2 mt-1 min-h-0 flex-1 space-y-1 overflow-y-auto px-2.5 py-2.5"
+            className="no-scrollbar relative -mx-2 mt-1 min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-1.5"
           >
             <FerrofluidAura
               containerRef={listRef}
@@ -598,11 +598,11 @@ export const QuickSettingsDrawer = forwardRef<
                       handleControlFocus(row.id, idx);
                       row.action();
                     }}
-                    className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors focus:outline-none focus:ring-0 focus:shadow-none focus-visible:outline-none focus-visible:ring-0 focus-visible:shadow-none sm:min-h-[52px]"
+                    className="flex min-h-[42px] w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition-colors focus:outline-none focus:ring-0 focus:shadow-none focus-visible:outline-none focus-visible:ring-0 focus-visible:shadow-none sm:min-h-[44px]"
                   >
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
                       <div
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors sm:h-9 sm:w-9 ${
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors ${
                           isFocused
                             ? 'border-white/30 bg-white/15 text-white'
                             : 'border-white/10 bg-white/5 text-white/75'
@@ -640,13 +640,13 @@ export const QuickSettingsDrawer = forwardRef<
 
                   {/* Inputs Panel */}
                   {row.id === 'qs-inputs' && expandedPanel === 'inputs' && (
-                    <div className="mt-1 mb-1.5 space-y-1 rounded-xl border border-white/10 bg-black/35 p-2">
+                    <div className="mt-1 mb-1 space-y-1 rounded-xl border border-white/10 bg-black/35 p-1.5">
                       {inputsLoading && tvInputs.length === 0 ? (
-                        <p className="px-2 py-2 text-xs text-white/60">
+                        <p className="px-2 py-1.5 text-xs text-white/60">
                           Reading TV inputs…
                         </p>
                       ) : tvInputs.length === 0 ? (
-                        <p className="px-2 py-2 text-xs text-white/60">
+                        <p className="px-2 py-1.5 text-xs text-white/60">
                           No external HDMI or tuner inputs reported on this device.
                         </p>
                       ) : (
@@ -668,7 +668,7 @@ export const QuickSettingsDrawer = forwardRef<
                                   onUpdateSettings({ activeInput: inp.name });
                                 }
                               }}
-                              className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-xs transition-colors focus:outline-none ${
+                              className={`flex min-h-[34px] w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-left text-xs transition-colors focus:outline-none ${
                                 subFocused
                                   ? 'border-white bg-white/20 text-white'
                                   : isSelected
@@ -706,7 +706,7 @@ export const QuickSettingsDrawer = forwardRef<
                             handleControlFocus('qs-input-settings', null);
                             onOpenInputSettings();
                           }}
-                          className={`mt-1 flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium text-white focus:outline-none ${
+                          className={`mt-1 flex min-h-[34px] w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-xs font-medium text-white focus:outline-none ${
                             focusedControlId === 'qs-input-settings'
                               ? 'border-white bg-white/20'
                               : 'border-white/12 bg-white/10 hover:bg-white/15'
@@ -721,7 +721,7 @@ export const QuickSettingsDrawer = forwardRef<
 
                   {/* Wi-Fi Panel: Connected or Strongest Network + Connect Button + Local Share QR */}
                   {row.id === 'qs-wifi' && expandedPanel === 'wifi' && (
-                    <div className="mt-1 mb-1.5 space-y-1.5 rounded-xl border border-white/10 bg-black/35 p-2">
+                    <div className="mt-1 mb-1 space-y-1 rounded-xl border border-white/10 bg-black/35 p-1.5">
                       <button
                         type="button"
                         data-qs-id="qs-wifi-toggle"
@@ -734,7 +734,7 @@ export const QuickSettingsDrawer = forwardRef<
                             onUpdateSettings({ wifiEnabled: !settings.wifiEnabled });
                           }
                         }}
-                        className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium text-white focus:outline-none ${
+                        className={`flex min-h-[34px] w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-xs font-medium text-white focus:outline-none ${
                           focusedControlId === 'qs-wifi-toggle'
                             ? 'border-white bg-white/20'
                             : 'border-transparent bg-white/8 hover:bg-white/12'
@@ -773,7 +773,7 @@ export const QuickSettingsDrawer = forwardRef<
                               handleControlFocus('qs-wifi-perm', null);
                               onRequestWifiPermission();
                             }}
-                            className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-xs text-amber-200 focus:outline-none ${
+                            className={`flex min-h-[34px] w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-left text-xs text-amber-200 focus:outline-none ${
                               focusedControlId === 'qs-wifi-perm'
                                 ? 'border-white bg-amber-500/25'
                                 : 'border-amber-300/35 bg-amber-500/12 hover:bg-amber-500/20'
@@ -786,7 +786,7 @@ export const QuickSettingsDrawer = forwardRef<
                           </button>
                         )}
 
-                      <div className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2">
+                      <div className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5">
                         <div className="flex items-center justify-between gap-2 text-xs">
                           <span className="min-w-0 truncate font-medium text-white">
                             {!wifiStatus.wifiEnabled
@@ -842,7 +842,7 @@ export const QuickSettingsDrawer = forwardRef<
                           handleControlFocus('qs-wifi-connect', null);
                           onConnectWifi();
                         }}
-                        className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium text-white transition-colors focus:outline-none ${
+                        className={`flex min-h-[34px] w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-xs font-medium text-white transition-colors focus:outline-none ${
                           focusedControlId === 'qs-wifi-connect'
                             ? 'border-white bg-white/20'
                             : 'border-white/15 bg-white/10 hover:bg-white/15'
@@ -860,7 +860,7 @@ export const QuickSettingsDrawer = forwardRef<
                           handleControlFocus('qs-wifi-qr', null);
                           onOpenWifiQrModal();
                         }}
-                        className={`flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium text-white transition-colors focus:outline-none ${
+                        className={`flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium text-white transition-colors focus:outline-none ${
                           focusedControlId === 'qs-wifi-qr'
                             ? 'border-white bg-white/20'
                             : 'border-white/15 bg-white/8 hover:bg-white/15'
@@ -874,7 +874,7 @@ export const QuickSettingsDrawer = forwardRef<
 
                   {/* Expandable Bluetooth Panel: Radio + Paired/Connected Devices + Disconnect/Manage + Pair Button */}
                   {row.id === 'qs-bluetooth' && expandedPanel === 'bluetooth' && (
-                    <div className="mt-1 mb-1.5 space-y-1.5 rounded-xl border border-white/10 bg-black/35 p-2">
+                    <div className="mt-1 mb-1 space-y-1 rounded-xl border border-white/10 bg-black/35 p-1.5">
                       <button
                         type="button"
                         data-qs-id="qs-bt-toggle"
@@ -883,7 +883,7 @@ export const QuickSettingsDrawer = forwardRef<
                           handleControlFocus('qs-bt-toggle', null);
                           onToggleBluetoothRadio();
                         }}
-                        className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium text-white focus:outline-none ${
+                        className={`flex min-h-[34px] w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-xs font-medium text-white focus:outline-none ${
                           focusedControlId === 'qs-bt-toggle'
                             ? 'border-white bg-white/20'
                             : 'border-transparent bg-white/8 hover:bg-white/12'
@@ -904,7 +904,7 @@ export const QuickSettingsDrawer = forwardRef<
                             handleControlFocus('qs-bt-perm', null);
                             onRequestBluetoothPermission();
                           }}
-                          className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-left text-xs text-amber-200 focus:outline-none ${
+                          className={`flex min-h-[34px] w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-left text-xs text-amber-200 focus:outline-none ${
                             focusedControlId === 'qs-bt-perm'
                               ? 'border-white bg-amber-500/25'
                               : 'border-amber-300/35 bg-amber-500/12 hover:bg-amber-500/20'
@@ -939,7 +939,7 @@ export const QuickSettingsDrawer = forwardRef<
                                     handleControlFocus(subId, null);
                                     onToggleBluetoothDevice(dev);
                                   }}
-                                  className={`flex min-h-[42px] w-full items-center justify-between gap-2.5 rounded-lg border px-3 py-1.5 text-left text-xs transition-colors focus:outline-none ${
+                                  className={`flex min-h-[36px] w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1 text-left text-xs transition-colors focus:outline-none ${
                                     subFocused
                                       ? 'border-white bg-white/20 text-white'
                                       : dev.connected
@@ -989,7 +989,7 @@ export const QuickSettingsDrawer = forwardRef<
                           handleControlFocus('qs-bt-pair', null);
                           onOpenBluetoothSettings();
                         }}
-                        className={`flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium text-white transition-colors focus:outline-none ${
+                        className={`flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium text-white transition-colors focus:outline-none ${
                           focusedControlId === 'qs-bt-pair'
                             ? 'border-white bg-white/20'
                             : 'border-white/15 bg-white/8 hover:bg-white/15'
@@ -1003,7 +1003,7 @@ export const QuickSettingsDrawer = forwardRef<
 
                   {/* Display Toggles Panel (drip toggle removed) */}
                   {row.id === 'qs-display' && expandedPanel === 'display' && (
-                    <div className="mt-1 mb-1.5 space-y-1.5 rounded-xl border border-white/10 bg-black/35 p-2.5">
+                    <div className="mt-1 mb-1 space-y-1 rounded-xl border border-white/10 bg-black/35 p-1.5">
                       <button
                         type="button"
                         data-qs-id="qs-disp-clock"
@@ -1012,7 +1012,7 @@ export const QuickSettingsDrawer = forwardRef<
                           handleControlFocus('qs-disp-clock', null);
                           onUpdateSettings({ showClock: !settings.showClock });
                         }}
-                        className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg border px-3 text-xs text-white focus:outline-none ${
+                        className={`flex min-h-[34px] w-full items-center justify-between gap-2 rounded-lg border px-2.5 text-xs text-white focus:outline-none ${
                           focusedControlId === 'qs-disp-clock'
                             ? 'border-white bg-white/20'
                             : 'border-transparent bg-white/8'
@@ -1034,7 +1034,7 @@ export const QuickSettingsDrawer = forwardRef<
                               settings.clockFormat === '12h' ? '24h' : '12h',
                           });
                         }}
-                        className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg border px-3 text-xs text-white focus:outline-none ${
+                        className={`flex min-h-[34px] w-full items-center justify-between gap-2 rounded-lg border px-2.5 text-xs text-white focus:outline-none ${
                           focusedControlId === 'qs-disp-format'
                             ? 'border-white bg-white/20'
                             : 'border-transparent bg-white/8'
@@ -1055,7 +1055,7 @@ export const QuickSettingsDrawer = forwardRef<
                             ferrofluidIntensity: cycleIntensity(),
                           });
                         }}
-                        className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg border px-3 text-xs text-white focus:outline-none ${
+                        className={`flex min-h-[34px] w-full items-center justify-between gap-2 rounded-lg border px-2.5 text-xs text-white focus:outline-none ${
                           focusedControlId === 'qs-disp-aura'
                             ? 'border-white bg-white/20'
                             : 'border-transparent bg-white/8'
@@ -1076,7 +1076,7 @@ export const QuickSettingsDrawer = forwardRef<
                             syncBackgroundToWeather: !settings.syncBackgroundToWeather,
                           });
                         }}
-                        className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg border px-3 text-xs text-white focus:outline-none ${
+                        className={`flex min-h-[34px] w-full items-center justify-between gap-2 rounded-lg border px-2.5 text-xs text-white focus:outline-none ${
                           focusedControlId === 'qs-disp-sync'
                             ? 'border-white bg-white/20'
                             : 'border-transparent bg-white/8'
@@ -1097,7 +1097,7 @@ export const QuickSettingsDrawer = forwardRef<
                             showTouchRemote: !settings.showTouchRemote,
                           });
                         }}
-                        className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-lg border px-3 text-xs text-white focus:outline-none ${
+                        className={`flex min-h-[34px] w-full items-center justify-between gap-2 rounded-lg border px-2.5 text-xs text-white focus:outline-none ${
                           focusedControlId === 'qs-disp-remote'
                             ? 'border-white bg-white/20'
                             : 'border-transparent bg-white/8'
@@ -1195,13 +1195,13 @@ export const QuickSettingsDrawer = forwardRef<
           </div>
 
           {/* Bottom quick actions */}
-          <div className="mt-3 flex shrink-0 items-center gap-2 border-t border-white/10 pt-3">
+          <div className="mt-2 flex shrink-0 items-center gap-2 border-t border-white/10 pt-2.5">
             <button
               type="button"
               data-qs-id="qs-next-wallpaper"
               onFocus={() => handleControlFocus('qs-next-wallpaper', null)}
               onClick={onNextWallpaper}
-              className={`min-h-[42px] flex-1 rounded-xl border px-3 text-xs font-medium text-white transition-colors focus:outline-none ${
+              className={`min-h-[36px] flex-1 rounded-xl border px-3 text-xs font-medium text-white transition-colors focus:outline-none ${
                 focusedControlId === 'qs-next-wallpaper'
                   ? 'border-white bg-white/20 ring-2 ring-white/80'
                   : 'border-white/15 bg-white/8 hover:bg-white/15'
@@ -1215,7 +1215,7 @@ export const QuickSettingsDrawer = forwardRef<
               onFocus={() => handleControlFocus('qs-full-settings', null)}
               onClick={onOpenSystemSettings}
               aria-label="Open Android TV System Settings"
-              className={`min-h-[42px] flex-1 rounded-xl bg-white px-3 text-xs font-semibold text-[#07080A] hover:bg-white/90 focus:outline-none ${
+              className={`min-h-[36px] flex-1 rounded-xl bg-white px-3 text-xs font-semibold text-[#07080A] hover:bg-white/90 focus:outline-none ${
                 focusedControlId === 'qs-full-settings'
                   ? 'ring-2 ring-white ring-offset-2 ring-offset-[#0C0F16]'
                   : ''

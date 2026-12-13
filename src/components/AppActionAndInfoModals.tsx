@@ -192,15 +192,15 @@ export const AppActionModal = forwardRef<AppActionHandle, AppActionModalProps>(
 
     return (
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm"
         role="dialog"
         aria-modal="true"
         aria-label={`${app.name} options`}
         data-react-focus-managed="true"
       >
-        <div className="tv-surface max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-white/15 bg-[#10131C]/92 p-6 shadow-2xl backdrop-blur-2xl">
-          <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-4">
-            <div className="flex min-w-0 flex-1 items-center gap-3.5">
+        <div className="tv-surface max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-white/15 bg-[#10131C]/92 p-4 shadow-2xl backdrop-blur-2xl sm:rounded-3xl">
+          <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
               <div className="flex aspect-video w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/15 bg-[#050608]">
                 {app.iconDataUrl ? (
                   <img
@@ -237,19 +237,19 @@ export const AppActionModal = forwardRef<AppActionHandle, AppActionModalProps>(
                 onClose();
               }}
               aria-label="Close app menu"
-              className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-white/70 hover:bg-white/10 hover:text-white"
+              className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-xl text-white/70 hover:bg-white/10 hover:text-white"
             >
               <X size={20} />
             </button>
           </div>
 
           {confirmUninstall ? (
-            <div className="pt-4">
+            <div className="pt-3">
               <p className="text-sm text-white/85">
                 Uninstall <strong>{app.name}</strong> from the launcher? You can
                 restore default apps anytime in Launcher Settings.
               </p>
-              <div className="mt-4 flex gap-2.5">
+              <div className="mt-3 flex gap-2">
                 <button
                   ref={setControlRef('aa-confirm-cancel')}
                   type="button"
@@ -259,7 +259,7 @@ export const AppActionModal = forwardRef<AppActionHandle, AppActionModalProps>(
                     setConfirmUninstall(false);
                     setFocus('aa-uninstall');
                   }}
-                  className="min-h-[44px] flex-1 rounded-xl border border-white/15 bg-white/8 text-sm font-medium text-white hover:bg-white/15"
+                  className="min-h-[38px] flex-1 rounded-xl border border-white/15 bg-white/8 text-sm font-medium text-white hover:bg-white/15"
                 >
                   Cancel
                 </button>
@@ -272,14 +272,14 @@ export const AppActionModal = forwardRef<AppActionHandle, AppActionModalProps>(
                     setFocus('aa-confirm-uninstall');
                     onUninstall(app.id);
                   }}
-                  className="min-h-[44px] flex-1 rounded-xl bg-red-500/90 text-sm font-semibold text-white hover:bg-red-500"
+                  className="min-h-[38px] flex-1 rounded-xl bg-red-500/90 text-sm font-semibold text-white hover:bg-red-500"
                 >
                   Uninstall
                 </button>
               </div>
             </div>
           ) : (
-            <div className="mt-4 space-y-2">
+            <div className="mt-3 space-y-1.5">
               <button
                 ref={setControlRef('aa-launch')}
                 type="button"
@@ -289,7 +289,7 @@ export const AppActionModal = forwardRef<AppActionHandle, AppActionModalProps>(
                   setFocus('aa-launch');
                   onLaunch(app);
                 }}
-                className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl border border-white/10 bg-white/8 px-4 text-left text-sm font-medium text-white hover:bg-white/15"
+                className="flex min-h-[42px] w-full items-center gap-3 rounded-xl border border-white/10 bg-white/8 px-3.5 text-left text-sm font-medium text-white hover:bg-white/15"
               >
                 <Play size={17} className="text-white/80" />
                 <span>Open {app.name}</span>
@@ -305,7 +305,7 @@ export const AppActionModal = forwardRef<AppActionHandle, AppActionModalProps>(
                     setFocus('aa-move');
                     onStartMove(app.id);
                   }}
-                  className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl border border-white/10 bg-white/8 px-4 text-left text-sm font-medium text-white hover:bg-white/15"
+                  className="flex min-h-[42px] w-full items-center gap-3 rounded-xl border border-white/10 bg-white/8 px-3.5 text-left text-sm font-medium text-white hover:bg-white/15"
                 >
                   <ArrowLeftRight size={17} className="text-white/80" />
                   <span>Move</span>
@@ -321,7 +321,7 @@ export const AppActionModal = forwardRef<AppActionHandle, AppActionModalProps>(
                   setFocus('aa-info');
                   onOpenInfo(app.id);
                 }}
-                className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl border border-white/10 bg-white/8 px-4 text-left text-sm font-medium text-white hover:bg-white/15"
+                className="flex min-h-[42px] w-full items-center gap-3 rounded-xl border border-white/10 bg-white/8 px-3.5 text-left text-sm font-medium text-white hover:bg-white/15"
               >
                 <Info size={17} className="text-white/80" />
                 <span>System App Info</span>
@@ -337,7 +337,7 @@ export const AppActionModal = forwardRef<AppActionHandle, AppActionModalProps>(
                     setConfirmUninstall(true);
                     setFocus('aa-confirm-cancel');
                   }}
-                  className="flex min-h-[48px] w-full items-center gap-3 rounded-2xl border border-red-400/20 bg-red-500/10 px-4 text-left text-sm font-medium text-red-200 hover:bg-red-500/20"
+                  className="flex min-h-[42px] w-full items-center gap-3 rounded-xl border border-red-400/20 bg-red-500/10 px-3.5 text-left text-sm font-medium text-red-200 hover:bg-red-500/20"
                 >
                   <Trash2 size={17} className="text-red-300" />
                   <span>Uninstall</span>
@@ -519,15 +519,15 @@ export const SystemAppInfoModal = forwardRef<SystemAppInfoHandle, SystemAppInfoM
 
     return (
       <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 backdrop-blur-md"
         role="dialog"
         aria-modal="true"
         aria-label={`System App Info for ${app.name}`}
         data-react-focus-managed="true"
       >
-        <div className="tv-surface max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-3xl border border-white/15 bg-[#0F121A]/95 p-6 shadow-2xl backdrop-blur-2xl sm:p-7">
-          <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4">
-            <div className="flex min-w-0 flex-1 items-center gap-4">
+        <div className="tv-surface max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-white/15 bg-[#0F121A]/95 p-4 shadow-2xl backdrop-blur-2xl sm:rounded-3xl sm:p-5">
+          <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
               <div className="flex aspect-video w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/15 bg-[#050608]">
                 {app.iconDataUrl ? (
                   <img
@@ -565,24 +565,24 @@ export const SystemAppInfoModal = forwardRef<SystemAppInfoHandle, SystemAppInfoM
                 onClose();
               }}
               aria-label="Close System App Info"
-              className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-white/70 hover:bg-white/10 hover:text-white"
+              className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-xl text-white/70 hover:bg-white/10 hover:text-white"
             >
               <X size={20} />
             </button>
           </div>
 
-          <p className="mt-4 text-sm leading-relaxed text-white/80 sm:text-base">
+          <p className="mt-3 text-sm leading-relaxed text-white/80 sm:text-base">
             {app.description}
           </p>
 
           {statusNote && (
-            <div className="mt-3 rounded-xl border border-white/15 bg-white/10 px-4 py-2.5 text-xs text-white sm:text-sm">
+            <div className="mt-2.5 rounded-xl border border-white/15 bg-white/10 px-3.5 py-2 text-xs text-white sm:text-sm">
               {statusNote}
             </div>
           )}
 
           {/* Primary Action Bar */}
-          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <div className="mt-3.5 grid grid-cols-2 gap-2 sm:grid-cols-3">
             <button
               ref={setControlRef('si-open')}
               type="button"
@@ -592,7 +592,7 @@ export const SystemAppInfoModal = forwardRef<SystemAppInfoHandle, SystemAppInfoM
                 setFocus('si-open');
                 onLaunch(app);
               }}
-              className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90 sm:text-sm"
+              className="flex min-h-[38px] items-center justify-center gap-2 rounded-xl bg-white px-3 text-xs font-semibold text-[#07080A] hover:bg-white/90 sm:text-sm"
             >
               <Play size={15} />
               <span>Open</span>
@@ -607,7 +607,7 @@ export const SystemAppInfoModal = forwardRef<SystemAppInfoHandle, SystemAppInfoM
                   setFocus('si-secondary');
                   onOpenNativeDetails(app.packageName);
                 }}
-                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white hover:bg-white/15"
+                className="flex min-h-[38px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white hover:bg-white/15"
               >
                 <Info size={14} />
                 <span>Android Info</span>
@@ -622,7 +622,7 @@ export const SystemAppInfoModal = forwardRef<SystemAppInfoHandle, SystemAppInfoM
                   setFocus('si-secondary');
                   setStatusNote(`${app.name} background process stopped.`);
                 }}
-                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white hover:bg-white/15"
+                className="flex min-h-[38px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white hover:bg-white/15"
               >
                 <Square size={14} />
                 <span>Force Stop</span>
@@ -638,7 +638,7 @@ export const SystemAppInfoModal = forwardRef<SystemAppInfoHandle, SystemAppInfoM
                   setConfirmUninstall(true);
                   setFocus('si-confirm-cancel');
                 }}
-                className="col-span-2 flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-red-400/25 bg-red-500/12 px-3 text-xs font-medium text-red-200 hover:bg-red-500/20 sm:col-span-1"
+                className="col-span-2 flex min-h-[38px] items-center justify-center gap-2 rounded-xl border border-red-400/25 bg-red-500/12 px-3 text-xs font-medium text-red-200 hover:bg-red-500/20 sm:col-span-1"
               >
                 <Trash2 size={14} />
                 <span>Uninstall</span>
@@ -647,11 +647,11 @@ export const SystemAppInfoModal = forwardRef<SystemAppInfoHandle, SystemAppInfoM
           </div>
 
           {confirmUninstall && (
-            <div className="mt-4 rounded-2xl border border-red-400/30 bg-red-500/10 p-4">
+            <div className="mt-3 rounded-xl border border-red-400/30 bg-red-500/10 p-3">
               <p className="text-xs text-red-100">
                 Remove <strong>{app.name}</strong> from your launcher?
               </p>
-              <div className="mt-3 flex gap-2">
+              <div className="mt-2.5 flex gap-2">
                 <button
                   ref={setControlRef('si-confirm-cancel')}
                   type="button"
@@ -661,7 +661,7 @@ export const SystemAppInfoModal = forwardRef<SystemAppInfoHandle, SystemAppInfoM
                     setConfirmUninstall(false);
                     setFocus('si-uninstall');
                   }}
-                  className="min-h-[40px] flex-1 rounded-xl border border-white/15 bg-white/8 text-xs font-medium text-white"
+                  className="min-h-[36px] flex-1 rounded-xl border border-white/15 bg-white/8 text-xs font-medium text-white"
                 >
                   Cancel
                 </button>
@@ -674,7 +674,7 @@ export const SystemAppInfoModal = forwardRef<SystemAppInfoHandle, SystemAppInfoM
                     setFocus('si-confirm-uninstall');
                     onUninstall(app.id);
                   }}
-                  className="min-h-[40px] flex-1 rounded-xl bg-red-500 text-xs font-semibold text-white"
+                  className="min-h-[36px] flex-1 rounded-xl bg-red-500 text-xs font-semibold text-white"
                 >
                   Confirm Uninstall
                 </button>
@@ -683,11 +683,11 @@ export const SystemAppInfoModal = forwardRef<SystemAppInfoHandle, SystemAppInfoM
           )}
 
           {/* Storage & Cache */}
-          <div className="mt-5 rounded-2xl border border-white/10 bg-black/30 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="mt-3 rounded-xl border border-white/10 bg-black/30 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="min-w-0 flex-1">
                 <h3 className="text-xs font-semibold text-white">Storage Used</h3>
-                <p className="mt-1 text-xs text-white/65 tabular-nums">
+                <p className="mt-0.5 text-xs text-white/65 tabular-nums">
                   App: {app.sizeMb} MB · Cache: {app.cacheMb} MB · Total:{' '}
                   {app.sizeMb + app.cacheMb} MB
                 </p>
@@ -702,7 +702,7 @@ export const SystemAppInfoModal = forwardRef<SystemAppInfoHandle, SystemAppInfoM
                   onClearCache(app.id);
                   setStatusNote(`Cleared ${app.cacheMb} MB cache for ${app.name}.`);
                 }}
-                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white hover:bg-white/15"
+                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white hover:bg-white/15"
               >
                 <Eraser size={14} />
                 <span>Clear Cache</span>
@@ -711,12 +711,12 @@ export const SystemAppInfoModal = forwardRef<SystemAppInfoHandle, SystemAppInfoM
           </div>
 
           {/* Permissions */}
-          <div className="mt-4 rounded-2xl border border-white/10 bg-black/30 p-4">
+          <div className="mt-2.5 rounded-xl border border-white/10 bg-black/30 p-3">
             <div className="flex items-center gap-2 text-xs font-semibold text-white">
               <ShieldCheck size={15} className="text-white/75" />
               <span>Permissions</span>
             </div>
-            <ul className="mt-2 space-y-1 text-xs text-white/65">
+            <ul className="mt-1.5 space-y-0.5 text-xs text-white/65">
               {app.permissions.map((perm) => (
                 <li key={perm}>· {perm}</li>
               ))}

@@ -15,6 +15,7 @@ import {
   FolderOpen,
   Image as ImageIcon,
   ImagePlus,
+  Info,
   Link as LinkIcon,
   Lock,
   QrCode,
@@ -331,6 +332,16 @@ export const AlbumPickerModal = forwardRef<
     const [showPhotoQrModal, setShowPhotoQrModal] = useState(false);
     const [showSearchQrModal, setShowSearchQrModal] = useState(false);
     const [showManageQrModal, setShowManageQrModal] = useState(false);
+    const [showStockAmbientInfoModal, setShowStockAmbientInfoModal] = useState(false);
+    const stockAmbientInfoBtnRef = useRef<HTMLButtonElement | null>(null);
+    const stockAmbientInfoCloseRef = useRef<HTMLButtonElement | null>(null);
+    useEffect(() => {
+      if (!showStockAmbientInfoModal) return;
+      const raf = window.requestAnimationFrame(() => {
+        stockAmbientInfoCloseRef.current?.focus({ preventScroll: true });
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }, [showStockAmbientInfoModal]);
     const [showRestoreModal, setShowRestoreModal] = useState(false);
     const [selectedRestoreIds, setSelectedRestoreIds] = useState<Record<string, boolean>>({});
     const [brokenRestoreIds, setBrokenRestoreIds] = useState<Record<string, boolean>>({});
@@ -649,6 +660,15 @@ export const AlbumPickerModal = forwardRef<
   useEffect(() => {
     const onSubBack = (e: Event) => {
       if (showUrlQrModal || showPhotoQrModal || showSearchQrModal || showManageQrModal) return;
+      if (showStockAmbientInfoModal) {
+        e.preventDefault();
+        setShowStockAmbientInfoModal(false);
+        setFocus('ap-ambient-prevent-stock-info');
+        requestAnimationFrame(() =>
+          stockAmbientInfoBtnRef.current?.focus({ preventScroll: true })
+        );
+        return;
+      }
       if (showRestoreModal) {
         e.preventDefault();
         setShowRestoreModal(false);
@@ -700,6 +720,7 @@ export const AlbumPickerModal = forwardRef<
     showPhotoQrModal,
     showSearchQrModal,
     showManageQrModal,
+    showStockAmbientInfoModal,
     showRestoreModal,
     restorableWallpapers.length,
     editingTagsId,
@@ -1001,7 +1022,12 @@ export const AlbumPickerModal = forwardRef<
   ]);
 
   const hasOtherSubDialog = Boolean(
-    editingTagsId || showUrlQrModal || showPhotoQrModal || showSearchQrModal || showManageQrModal
+    editingTagsId ||
+      showUrlQrModal ||
+      showPhotoQrModal ||
+      showSearchQrModal ||
+      showManageQrModal ||
+      showStockAmbientInfoModal
   );
   const hasSubDialog = Boolean(
     openFilterMenu || showRestoreModal || actionCardId || hasOtherSubDialog
@@ -1040,7 +1066,7 @@ export const AlbumPickerModal = forwardRef<
         'ap-interval-240',
       ]);
       rows.push(['ap-ambient-autostart']);
-      rows.push(['ap-ambient-prevent-stock']);
+      rows.push(['ap-ambient-prevent-stock', 'ap-ambient-prevent-stock-info']);
       rows.push([
         'ap-ambient-rate-0',
         'ap-ambient-rate-10',
@@ -1573,15 +1599,15 @@ export const AlbumPickerModal = forwardRef<
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label="Background Album Picker"
       data-react-focus-managed="true"
     >
-      <div className="tv-surface flex max-h-[86vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-white/15 bg-[#0F121A]/95 shadow-2xl backdrop-blur-2xl">
+      <div className="tv-surface flex max-h-[93vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0F121A]/95 shadow-2xl backdrop-blur-2xl sm:rounded-3xl">
         {/* Header */}
-        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-white/10 px-5 py-3.5 sm:px-6 sm:py-4">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-2.5 sm:px-5">
           <div className="min-w-0 flex-1">
             <h2 className="font-display truncate text-base font-semibold text-white sm:text-lg">
               Background Albums
@@ -1601,7 +1627,7 @@ export const AlbumPickerModal = forwardRef<
               onClose();
             }}
             aria-label="Close Background Albums"
-            className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
+            className="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
           >
             <X size={18} />
           </button>
@@ -1611,7 +1637,7 @@ export const AlbumPickerModal = forwardRef<
         <div
           role="tablist"
           aria-label="Album settings sections"
-          className="flex shrink-0 flex-wrap items-center gap-2.5 border-b border-white/10 px-5 py-3 sm:px-6"
+          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-white/10 px-4 py-2 sm:px-5"
         >
           {topTabs.map((t) => {
             const Icon = t.icon;
@@ -1641,7 +1667,7 @@ export const AlbumPickerModal = forwardRef<
                     setOpenFilterMenu(null);
                     setSectionTab(t.id);
                   }}
-                className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1 text-xs font-medium whitespace-nowrap transition-colors sm:text-sm ${
+                className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors sm:text-sm ${
                   active
                     ? 'bg-white font-semibold text-[#07080A]'
                     : 'bg-white/6 text-white/75 hover:bg-white/12 hover:text-white'
@@ -1654,13 +1680,13 @@ export const AlbumPickerModal = forwardRef<
           })}
         </div>
 
-        {/* Scrollable Section Body (inner p-4 sm:p-5 preserves bottom spacing on overflow) */}
+        {/* Scrollable Section Body */}
         <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto">
-          <div className="p-4 sm:p-5">
+          <div className="p-3 sm:p-3.5">
           {sectionTab === 'images' && (
-            <div className="space-y-4">
+            <div className="space-y-2.5">
               {/* Compact 3-stop Filter Row */}
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   ref={(el) => {
                     categoryBtnRef.current = el;
@@ -1681,7 +1707,7 @@ export const AlbumPickerModal = forwardRef<
                     setActionCardId(null);
                     setOpenFilterMenu('category');
                   }}
-                  className="inline-flex min-h-[42px] min-w-[170px] flex-1 items-center justify-between gap-2 rounded-xl border border-white/15 bg-[#161B26] px-3.5 text-left text-xs font-medium text-white hover:border-white/30 hover:bg-[#1C2230] sm:max-w-xs sm:text-sm"
+                  className="inline-flex min-h-[36px] min-w-[170px] flex-1 items-center justify-between gap-2 rounded-xl border border-white/15 bg-[#161B26] px-3 text-left text-xs font-medium text-white hover:border-white/30 hover:bg-[#1C2230] sm:max-w-xs sm:text-sm"
                 >
                   <span className="truncate">{currentCategoryLabel}</span>
                   <ChevronDown size={15} className="shrink-0 text-white/65" />
@@ -1707,7 +1733,7 @@ export const AlbumPickerModal = forwardRef<
                     setActionCardId(null);
                     setOpenFilterMenu('weather');
                   }}
-                  className="inline-flex min-h-[42px] min-w-[160px] flex-1 items-center justify-between gap-2 rounded-xl border border-white/15 bg-[#161B26] px-3.5 text-left text-xs font-medium text-white hover:border-white/30 hover:bg-[#1C2230] sm:max-w-xs sm:text-sm"
+                  className="inline-flex min-h-[36px] min-w-[160px] flex-1 items-center justify-between gap-2 rounded-xl border border-white/15 bg-[#161B26] px-3 text-left text-xs font-medium text-white hover:border-white/30 hover:bg-[#1C2230] sm:max-w-xs sm:text-sm"
                 >
                   <span className="truncate">{currentWeatherLabel}</span>
                   <ChevronDown size={15} className="shrink-0 text-white/65" />
@@ -1726,7 +1752,7 @@ export const AlbumPickerModal = forwardRef<
                     setActionCardId(null);
                     setShowManageQrModal(true);
                   }}
-                  className="inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3.5 text-xs font-medium whitespace-nowrap text-white hover:bg-white/18 sm:text-sm"
+                  className="inline-flex min-h-[36px] shrink-0 items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-3 text-xs font-medium whitespace-nowrap text-white hover:bg-white/18 sm:text-sm"
                 >
                   <Smartphone size={14} />
                   <span>Manage by Phone</span>
@@ -1745,7 +1771,7 @@ export const AlbumPickerModal = forwardRef<
                     setActionCardId(null);
                     void onRefreshCatalog(refreshCategory);
                   }}
-                  className={`inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-xl border px-3.5 text-xs font-medium whitespace-nowrap transition-colors sm:text-sm ${
+                  className={`inline-flex min-h-[36px] shrink-0 items-center gap-2 rounded-xl border px-3 text-xs font-medium whitespace-nowrap transition-colors sm:text-sm ${
                     isPersonalAlbumOrCustomFilter
                       ? 'cursor-not-allowed border-white/10 bg-white/[0.03] text-white/35'
                       : 'border-white/15 bg-white/8 text-white/90 hover:bg-white/15 disabled:opacity-50'
@@ -1777,7 +1803,7 @@ export const AlbumPickerModal = forwardRef<
                     setActionCardId(null);
                     onPurgeOldestWallpapers(refreshCategory);
                   }}
-                  className={`inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-xl border px-3.5 text-xs font-medium whitespace-nowrap transition-colors sm:text-sm ${
+                  className={`inline-flex min-h-[36px] shrink-0 items-center gap-2 rounded-xl border px-3 text-xs font-medium whitespace-nowrap transition-colors sm:text-sm ${
                     isPersonalAlbumOrCustomFilter
                       ? 'cursor-not-allowed border-white/10 bg-white/[0.03] text-white/35'
                       : 'border-red-400/30 bg-red-500/10 text-red-100 hover:bg-red-500/20'
@@ -1805,7 +1831,7 @@ export const AlbumPickerModal = forwardRef<
                       setActionCardId(null);
                       openRestoreDeletedDialog();
                     }}
-                    className="inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-xl border border-white/15 bg-white/8 px-3.5 text-xs font-medium whitespace-nowrap text-white/90 hover:bg-white/15 sm:text-sm"
+                    className="inline-flex min-h-[36px] shrink-0 items-center gap-2 rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium whitespace-nowrap text-white/90 hover:bg-white/15 sm:text-sm"
                   >
                     <RotateCcw size={14} />
                     <span className="tabular-nums">
@@ -1817,11 +1843,11 @@ export const AlbumPickerModal = forwardRef<
 
               {/* Wallpaper 16:9 Grid (1 focus stop per card; OK opens Set Background / Edit Tags / Delete, Back returns to grid) */}
               {visibleWallpapers.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-white/15 px-4 py-10 text-center text-xs text-white/60 sm:text-sm">
+                <div className="rounded-xl border border-dashed border-white/15 px-4 py-8 text-center text-xs text-white/60 sm:text-sm">
                   No images match these filters. Try switching category or weather filter above.
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                   {visibleWallpapers.map((item) => {
                     const isSelected = item.id === activeWallpaperId;
                     const isEditing = item.id === editingTagsId;
@@ -1923,7 +1949,7 @@ export const AlbumPickerModal = forwardRef<
                               </span>
                             )}
                           </div>
-                          <div className="bg-black/65 px-3 py-2">
+                          <div className="bg-black/65 px-2.5 py-1.5">
                             <p className="truncate text-xs font-medium text-white sm:text-sm">
                               {item.title}
                             </p>
@@ -1943,7 +1969,7 @@ export const AlbumPickerModal = forwardRef<
                             aria-modal="true"
                             aria-label={`Actions for ${item.title}`}
                             data-react-focus-managed="true"
-                            className="absolute inset-0 z-10 flex flex-col justify-center gap-1.5 overflow-hidden rounded-2xl bg-[#090C13]/92 p-2.5 backdrop-blur-sm"
+                            className="absolute inset-0 z-10 flex flex-col justify-center gap-1 overflow-hidden rounded-2xl bg-[#090C13]/92 p-2 backdrop-blur-sm"
                           >
                             <button
                               ref={(el) => {
@@ -2070,12 +2096,12 @@ export const AlbumPickerModal = forwardRef<
           )}
 
           {sectionTab === 'slideshow' && (
-            <div className="space-y-4">
+            <div className="space-y-2">
               {/* Sync Background to Weather */}
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/12 bg-white/[0.04] p-4">
-                <div className="flex min-w-0 flex-1 items-start gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/8 text-white">
-                    <CloudSun size={18} />
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/12 bg-white/[0.04] p-2.5">
+                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/8 text-white">
+                    <CloudSun size={17} />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium text-white">
@@ -2101,7 +2127,7 @@ export const AlbumPickerModal = forwardRef<
                     setFocus('ap-sync-weather');
                     onToggleSyncWeather();
                   }}
-                  className={`min-h-[40px] shrink-0 rounded-xl px-4 text-xs font-semibold transition-colors ${
+                  className={`min-h-[34px] shrink-0 rounded-xl px-3.5 text-xs font-semibold transition-colors ${
                     syncBackgroundToWeather
                       ? 'bg-white text-[#07080A]'
                       : 'border border-white/15 bg-white/8 text-white hover:bg-white/15'
@@ -2112,7 +2138,7 @@ export const AlbumPickerModal = forwardRef<
               </div>
 
               {/* Main Page Background Auto-Advance */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/12 bg-white/[0.04] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/12 bg-white/[0.04] p-2.5">
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-medium text-white/90 sm:text-sm">
                     Main Page Background Auto-Advance
@@ -2149,7 +2175,7 @@ export const AlbumPickerModal = forwardRef<
                           setFocus(controlId);
                           onChangeSlideshowInterval(opt.sec);
                         }}
-                        className={`min-h-[38px] whitespace-nowrap rounded-xl px-3 text-xs font-medium tabular-nums transition-colors ${
+                        className={`min-h-[34px] whitespace-nowrap rounded-xl px-2.5 text-xs font-medium tabular-nums transition-colors ${
                           selected
                             ? 'bg-white font-semibold text-[#07080A]'
                             : 'border border-white/15 bg-white/5 text-white/75 hover:bg-white/12'
@@ -2163,8 +2189,8 @@ export const AlbumPickerModal = forwardRef<
               </div>
 
               {/* Ambient Mode Screen Saver */}
-              <div className="space-y-3.5 rounded-2xl border border-white/12 bg-white/[0.04] p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-2.5 rounded-xl border border-white/12 bg-white/[0.04] p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-semibold text-white sm:text-sm">
                       Ambient Mode Screen Saver
@@ -2192,7 +2218,7 @@ export const AlbumPickerModal = forwardRef<
                       setFocus('ap-ambient-autostart');
                       onToggleAutoStartAmbient();
                     }}
-                    className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-xl px-4 text-xs font-semibold transition-colors ${
+                    className={`min-h-[34px] shrink-0 whitespace-nowrap rounded-xl px-3.5 text-xs font-semibold transition-colors ${
                       autoStartAmbientMode
                         ? 'bg-white text-[#07080A]'
                         : 'border border-white/15 bg-white/8 text-white hover:bg-white/15'
@@ -2203,38 +2229,64 @@ export const AlbumPickerModal = forwardRef<
                 </div>
 
                 {/* Prevent Stock Google Ambient Mode */}
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
+                <div className="flex flex-wrap items-start justify-between gap-2.5 border-t border-white/10 pt-2">
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-semibold text-white sm:text-sm">
                       Prevent Stock Google Ambient Mode
                     </div>
-                    <p className="mt-0.5 text-xs text-white/60">
+                    <p className="mt-0.5 text-xs text-white/65">
                       {preventStockAmbientMode
-                        ? 'Keep screen on is active · Prevents Android TV / Google screen saver and sleep while launcher is open'
-                        : 'Keep screen on flag disabled · Default Android TV idle screensaver and sleep behavior applies'}
+                        ? 'Keep screen on is active while the launcher stays awake'
+                        : 'Keep screen on flag disabled · Default Android TV idle behavior applies'}
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-snug text-white/50">
+                      After a long period of idle the default screensaver will still start—it is not
+                      disabled, only the screen is kept active until the launcher goes to sleep.
                     </p>
                   </div>
-                  <button
-                    ref={setControlRef('ap-ambient-prevent-stock')}
-                    type="button"
-                    data-tv-focus={focusedId === 'ap-ambient-prevent-stock' ? 'true' : undefined}
-                    onFocus={() => setFocus('ap-ambient-prevent-stock')}
-                    onClick={() => {
-                      setFocus('ap-ambient-prevent-stock');
-                      onTogglePreventStockAmbient();
-                    }}
-                    className={`min-h-[38px] shrink-0 whitespace-nowrap rounded-xl px-4 text-xs font-semibold transition-colors ${
-                      preventStockAmbientMode
-                        ? 'bg-white text-[#07080A]'
-                        : 'border border-white/15 bg-white/8 text-white hover:bg-white/15'
-                    }`}
-                  >
-                    {preventStockAmbientMode ? 'Prevent Stock On' : 'Prevent Stock Off'}
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
+                    <button
+                      ref={setControlRef('ap-ambient-prevent-stock')}
+                      type="button"
+                      data-tv-focus={focusedId === 'ap-ambient-prevent-stock' ? 'true' : undefined}
+                      onFocus={() => setFocus('ap-ambient-prevent-stock')}
+                      onClick={() => {
+                        setFocus('ap-ambient-prevent-stock');
+                        onTogglePreventStockAmbient();
+                      }}
+                      className={`min-h-[34px] shrink-0 whitespace-nowrap rounded-xl px-3.5 text-xs font-semibold transition-colors ${
+                        preventStockAmbientMode
+                          ? 'bg-white text-[#07080A]'
+                          : 'border border-white/15 bg-white/8 text-white hover:bg-white/15'
+                      }`}
+                    >
+                      {preventStockAmbientMode ? 'Prevent Stock On' : 'Prevent Stock Off'}
+                    </button>
+                    <button
+                      ref={(el) => {
+                        setControlRef('ap-ambient-prevent-stock-info')(el);
+                        stockAmbientInfoBtnRef.current = el;
+                      }}
+                      type="button"
+                      data-tv-focus={
+                        focusedId === 'ap-ambient-prevent-stock-info' ? 'true' : undefined
+                      }
+                      onFocus={() => setFocus('ap-ambient-prevent-stock-info')}
+                      onClick={() => {
+                        setFocus('ap-ambient-prevent-stock-info');
+                        setShowStockAmbientInfoModal(true);
+                      }}
+                      aria-label="About stock Ambient Mode and built-in system screensaver"
+                      title="About system screensaver behavior"
+                      className="flex min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/8 text-white/80 transition-colors hover:bg-white/15 hover:text-white"
+                    >
+                      <Info size={15} />
+                    </button>
+                  </div>
                 </div>
 
                 {/* Ambient Mode Slide Change Rate */}
-                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-white/10 pt-2">
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-medium text-white/90">
                       Ambient Mode Slide Rate
@@ -2268,7 +2320,7 @@ export const AlbumPickerModal = forwardRef<
                             setFocus(controlId);
                             onChangeAmbientSlideshowInterval(opt.sec);
                           }}
-                          className={`min-h-[36px] whitespace-nowrap rounded-xl px-2.5 text-xs font-medium tabular-nums transition-colors ${
+                          className={`min-h-[32px] whitespace-nowrap rounded-xl px-2.5 text-xs font-medium tabular-nums transition-colors ${
                             ambientSlideshowIntervalSec === opt.sec
                               ? 'bg-white font-semibold text-[#07080A]'
                               : 'border border-white/15 bg-white/5 text-white/75 hover:bg-white/12'
@@ -2282,7 +2334,7 @@ export const AlbumPickerModal = forwardRef<
                 </div>
 
                 {/* Start Ambient Mode After Inactivity */}
-                <div className="space-y-2 border-t border-white/10 pt-3">
+                <div className="space-y-1.5 border-t border-white/10 pt-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="text-xs font-medium text-white/90">
@@ -2316,7 +2368,7 @@ export const AlbumPickerModal = forwardRef<
                             setAmbientDurationError(null);
                             onChangeAmbientInactivity(opt.sec);
                           }}
-                          className={`min-h-[36px] whitespace-nowrap rounded-xl px-3 text-xs font-medium tabular-nums transition-colors ${
+                          className={`min-h-[32px] whitespace-nowrap rounded-xl px-2.5 text-xs font-medium tabular-nums transition-colors ${
                             ambientInactivitySec === opt.sec
                               ? 'bg-white font-semibold text-[#07080A]'
                               : 'border border-white/15 bg-white/5 text-white/75 hover:bg-white/12'
@@ -2381,7 +2433,7 @@ export const AlbumPickerModal = forwardRef<
                           }}
                           placeholder="5"
                           aria-label="Custom inactivity delay value"
-                          className="min-h-[36px] w-24 rounded-xl border border-white/15 bg-black/40 px-3 text-xs text-white tabular-nums placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                          className="min-h-[34px] w-24 rounded-xl border border-white/15 bg-black/40 px-3 text-xs text-white tabular-nums placeholder:text-white/40 focus:border-white/50 focus:outline-none"
                         />
                         <button
                           ref={setControlRef('ap-ambient-idle-unit')}
@@ -2395,7 +2447,7 @@ export const AlbumPickerModal = forwardRef<
                             applyIdleDraft(nextUnit, true);
                           }}
                           aria-label="Toggle inactivity unit between seconds and minutes"
-                          className="min-h-[36px] whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white hover:bg-white/15"
+                          className="min-h-[34px] whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white hover:bg-white/15"
                         >
                           {inactivityDraftUnit === 'min' ? 'min' : 'sec'}
                         </button>
@@ -2408,7 +2460,7 @@ export const AlbumPickerModal = forwardRef<
                             setFocus('ap-ambient-idle-apply');
                             applyIdleDraft();
                           }}
-                          className="min-h-[36px] whitespace-nowrap rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+                          className="min-h-[34px] whitespace-nowrap rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
                         >
                           Apply
                         </button>
@@ -2418,7 +2470,7 @@ export const AlbumPickerModal = forwardRef<
                 </div>
 
                 {/* Hide Ambient Mode UI After */}
-                <div className="space-y-2 border-t border-white/10 pt-3">
+                <div className="space-y-1.5 border-t border-white/10 pt-2">
                   <div>
                     <div className="text-xs font-medium text-white/90">
                       Hide Ambient Mode UI After
@@ -2448,7 +2500,7 @@ export const AlbumPickerModal = forwardRef<
                             setAmbientDurationError(null);
                             onChangeAmbientUiHide(opt.sec);
                           }}
-                          className={`min-h-[36px] whitespace-nowrap rounded-xl px-3 text-xs font-medium tabular-nums transition-colors ${
+                          className={`min-h-[32px] whitespace-nowrap rounded-xl px-2.5 text-xs font-medium tabular-nums transition-colors ${
                             ambientUiHideSec === opt.sec
                               ? 'bg-white font-semibold text-[#07080A]'
                               : 'border border-white/15 bg-white/5 text-white/75 hover:bg-white/12'
@@ -2513,7 +2565,7 @@ export const AlbumPickerModal = forwardRef<
                           }}
                           placeholder="10"
                           aria-label="Custom Ambient UI hide delay value"
-                          className="min-h-[36px] w-24 rounded-xl border border-white/15 bg-black/40 px-3 text-xs text-white tabular-nums placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                          className="min-h-[34px] w-24 rounded-xl border border-white/15 bg-black/40 px-3 text-xs text-white tabular-nums placeholder:text-white/40 focus:border-white/50 focus:outline-none"
                         />
                         <button
                           ref={setControlRef('ap-ambient-ui-unit')}
@@ -2527,7 +2579,7 @@ export const AlbumPickerModal = forwardRef<
                             applyUiHideDraft(nextUnit, true);
                           }}
                           aria-label="Toggle UI hide unit between seconds and minutes"
-                          className="min-h-[36px] whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white hover:bg-white/15"
+                          className="min-h-[34px] whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white hover:bg-white/15"
                         >
                           {uiHideDraftUnit === 'min' ? 'min' : 'sec'}
                         </button>
@@ -2540,7 +2592,7 @@ export const AlbumPickerModal = forwardRef<
                             setFocus('ap-ambient-ui-apply');
                             applyUiHideDraft();
                           }}
-                          className="min-h-[36px] whitespace-nowrap rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+                          className="min-h-[34px] whitespace-nowrap rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
                         >
                           Apply
                         </button>
@@ -2555,8 +2607,8 @@ export const AlbumPickerModal = forwardRef<
               </div>
 
               {/* Active Slideshow Pools */}
-              <div className="rounded-2xl border border-white/12 bg-white/[0.04] p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="rounded-xl border border-white/12 bg-white/[0.04] p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-semibold text-white sm:text-sm">
                       Include in Active Slideshow
@@ -2574,7 +2626,7 @@ export const AlbumPickerModal = forwardRef<
                     const allPoolsSelected =
                       totalPoolsCount > 0 && selectedPoolsCount === totalPoolsCount;
                     return (
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-center gap-2">
                         <span className="tabular-nums text-[11px] text-white/55">
                           {selectedPoolsCount} of {totalPoolsCount} selected
                         </span>
@@ -2592,7 +2644,7 @@ export const AlbumPickerModal = forwardRef<
                               namedAlbums.map((a) => a.key)
                             );
                           }}
-                          className={`inline-flex min-h-[40px] shrink-0 items-center justify-center whitespace-nowrap rounded-xl px-3.5 text-xs font-semibold transition-colors ${
+                          className={`inline-flex min-h-[34px] shrink-0 items-center justify-center whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors ${
                             allPoolsSelected
                               ? 'bg-white text-[#07080A] hover:bg-white/90'
                               : 'border border-white/20 bg-white/8 text-white hover:bg-white/15'
@@ -2605,7 +2657,7 @@ export const AlbumPickerModal = forwardRef<
                   })()}
                 </div>
 
-                <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                   {(Object.keys(SLIDESHOW_POOL_LABELS) as SlideshowPoolKey[]).map(
                     (key) => {
                       const checked = slideshowPools[key];
@@ -2628,7 +2680,7 @@ export const AlbumPickerModal = forwardRef<
                             setFocus(controlId);
                             onToggleSlideshowPool(key);
                           }}
-                          className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
+                          className={`flex min-h-[36px] items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-left text-xs transition-colors ${
                             checked
                               ? 'border-white/35 bg-white/12 text-white'
                               : 'border-white/10 bg-black/25 text-white/60 hover:bg-white/5'
@@ -2657,12 +2709,12 @@ export const AlbumPickerModal = forwardRef<
                 </div>
 
                 {namedAlbums.length > 0 && (
-                  <div className="mt-4 border-t border-white/10 pt-3.5">
+                  <div className="mt-2.5 border-t border-white/10 pt-2.5">
                     <div className="text-xs font-medium text-white/85">Custom Albums</div>
                     <p className="mt-0.5 text-[11px] text-white/50">
                       Toggle seasonal or event albums independently from untagged Local Photos &amp; Custom URLs
                     </p>
-                    <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                    <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                       {namedAlbums.map((album) => {
                         const checked = customAlbumPools[album.key] !== false;
                         const controlId = `ap-custom-album-${album.key}`;
@@ -2679,7 +2731,7 @@ export const AlbumPickerModal = forwardRef<
                               setFocus(controlId);
                               onToggleCustomAlbumPool(album.key);
                             }}
-                            className={`flex min-h-[44px] items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
+                            className={`flex min-h-[36px] items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-left text-xs transition-colors ${
                               checked
                                 ? 'border-white/35 bg-white/12 text-white'
                                 : 'border-white/10 bg-black/25 text-white/60 hover:bg-white/5'
@@ -2712,10 +2764,10 @@ export const AlbumPickerModal = forwardRef<
           )}
 
           {sectionTab === 'sources' && (
-            <div className="space-y-4">
+            <div className="space-y-2">
               {/* Local Device Photos */}
-              <div className="rounded-2xl border border-white/12 bg-white/[0.04] p-4">
-                <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="rounded-xl border border-white/12 bg-white/[0.04] p-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="min-w-0 flex-1">
                     <h3 className="text-sm font-medium text-white">
                       Local Device Photos ({localWallpapers.length})
@@ -2724,7 +2776,7 @@ export const AlbumPickerModal = forwardRef<
                       Add photos or an album folder from this device (defaults to weather tag None).
                     </p>
                   </div>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-1.5">
                     <button
                       ref={setControlRef('ap-local-select-photos')}
                       type="button"
@@ -2735,7 +2787,7 @@ export const AlbumPickerModal = forwardRef<
                         setFocus('ap-local-select-photos');
                         multiPhotoInputRef.current?.click();
                       }}
-                      className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90 disabled:opacity-50"
+                      className="inline-flex min-h-[36px] items-center gap-2 rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90 disabled:opacity-50"
                     >
                       <ImagePlus size={15} />
                       <span>{uploading ? 'Saving…' : 'Select Photos'}</span>
@@ -2751,7 +2803,7 @@ export const AlbumPickerModal = forwardRef<
                         setFocus('ap-local-select-folder');
                         folderInputRef.current?.click();
                       }}
-                      className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-white/20 bg-white/8 px-4 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-50"
+                      className="inline-flex min-h-[36px] items-center gap-2 rounded-xl border border-white/20 bg-white/8 px-3.5 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-50"
                     >
                       <FolderOpen size={15} />
                       <span>Select Folder</span>
@@ -2771,7 +2823,7 @@ export const AlbumPickerModal = forwardRef<
                         setPhotoQrNotice(null);
                         setShowPhotoQrModal(true);
                       }}
-                      className="inline-flex min-h-[42px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-white/20 bg-white/8 px-4 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-50"
+                      className="inline-flex min-h-[36px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-white/20 bg-white/8 px-3.5 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-50"
                     >
                       <QrCode size={14} />
                       <span>Phone QR</span>
@@ -2787,7 +2839,7 @@ export const AlbumPickerModal = forwardRef<
                           setFocus('ap-local-select-photos');
                           void onClearLocalAlbum();
                         }}
-                        className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-red-400/25 bg-red-500/10 px-3.5 text-xs font-medium text-red-200 hover:bg-red-500/20"
+                        className="inline-flex min-h-[36px] items-center gap-2 rounded-xl border border-red-400/25 bg-red-500/10 px-3 text-xs font-medium text-red-200 hover:bg-red-500/20"
                       >
                         <Trash2 size={14} />
                         <span>Clear Local</span>
@@ -2796,7 +2848,7 @@ export const AlbumPickerModal = forwardRef<
                   </div>
                 </div>
 
-                <div className="mt-3 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                <div className="mt-2 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2.5">
                   <input
                     ref={setControlRef('ap-local-album-input')}
                     type="text"
@@ -2816,7 +2868,7 @@ export const AlbumPickerModal = forwardRef<
                     maxLength={48}
                     placeholder="Album (optional, e.g. Autumn, Holiday)"
                     aria-label="Local photos album name"
-                    className="min-h-[40px] flex-1 rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none sm:max-w-xs"
+                    className="min-h-[36px] flex-1 rounded-xl border border-white/15 bg-black/40 px-3 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none sm:max-w-xs"
                   />
                   <p className="text-[11px] text-white/50">
                     Optional album tag groups photos under Slideshow &amp; Pools (also pre-fills Phone QR).
@@ -2824,7 +2876,7 @@ export const AlbumPickerModal = forwardRef<
                 </div>
 
                 {namedAlbums.length > 0 && (
-                  <div className="mt-2.5 space-y-1.5">
+                  <div className="mt-2 space-y-1">
                     <div className="text-[11px] font-medium text-white/65">
                       Quick-Pick Existing Album
                     </div>
@@ -2845,7 +2897,7 @@ export const AlbumPickerModal = forwardRef<
                                 getAlbumPoolKey(prev) === album.key ? '' : album.label
                               );
                             }}
-                            className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-medium transition-colors ${
+                            className={`inline-flex min-h-[32px] items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-medium transition-colors ${
                               active
                                 ? 'bg-white font-semibold text-[#07080A]'
                                 : 'border border-white/15 bg-white/5 text-white/80 hover:bg-white/12'
@@ -2867,7 +2919,7 @@ export const AlbumPickerModal = forwardRef<
                 )}
 
                 {photoQrNotice && (
-                  <p className="mt-2.5 text-xs text-emerald-300">{photoQrNotice}</p>
+                  <p className="mt-2 text-xs text-emerald-300">{photoQrNotice}</p>
                 )}
 
                 <input
@@ -2896,7 +2948,7 @@ export const AlbumPickerModal = forwardRef<
               </div>
 
               {/* Custom Image URLs */}
-              <div className="space-y-3 rounded-2xl border border-white/12 bg-white/[0.04] p-4">
+              <div className="space-y-2 rounded-xl border border-white/12 bg-white/[0.04] p-2.5">
                 <div>
                   <h3 className="text-sm font-medium text-white">
                     Add Custom Image URL ({customUrlWallpapers.length} saved)
@@ -2958,7 +3010,7 @@ export const AlbumPickerModal = forwardRef<
 
                   return (
                     <>
-                      <div className="flex flex-col gap-2.5 sm:flex-row">
+                      <div className="flex flex-col gap-2 sm:flex-row">
                         <input
                           ref={setControlRef('ap-url-input')}
                           type="text"
@@ -2974,7 +3026,7 @@ export const AlbumPickerModal = forwardRef<
                           }}
                           placeholder="https://example.com/backdrop.jpg"
                           aria-label="Image URL"
-                          className="min-h-[44px] flex-1 rounded-xl border border-white/15 bg-black/40 px-3.5 text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                          className="min-h-[36px] flex-1 rounded-xl border border-white/15 bg-black/40 px-3 text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
                         />
                         <button
                           ref={(el) => {
@@ -2988,7 +3040,7 @@ export const AlbumPickerModal = forwardRef<
                             setFocus('ap-url-qr');
                             setShowUrlQrModal(true);
                           }}
-                          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3.5 text-xs font-medium text-white hover:bg-white/15"
+                          className="inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white hover:bg-white/15"
                         >
                           <QrCode size={14} />
                           <span>Phone QR</span>
@@ -3005,7 +3057,7 @@ export const AlbumPickerModal = forwardRef<
                             setFocus('ap-url-add');
                             submitCustomUrl();
                           }}
-                          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+                          className="inline-flex min-h-[36px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
                         >
                           <LinkIcon size={14} />
                           <span>Add Image URL</span>
@@ -3017,7 +3069,7 @@ export const AlbumPickerModal = forwardRef<
                         <p className="text-xs text-emerald-300">{urlPasteNotice}</p>
                       )}
 
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                         <input
                           ref={setControlRef('ap-url-title-input')}
                           type="text"
@@ -3029,7 +3081,7 @@ export const AlbumPickerModal = forwardRef<
                           maxLength={80}
                           placeholder="Title (optional)"
                           aria-label="Custom image title"
-                          className="min-h-[40px] rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                          className="min-h-[36px] rounded-xl border border-white/15 bg-black/40 px-3 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
                         />
                         <input
                           ref={setControlRef('ap-url-author-input')}
@@ -3042,7 +3094,7 @@ export const AlbumPickerModal = forwardRef<
                           maxLength={64}
                           placeholder="Author (optional)"
                           aria-label="Custom image author"
-                          className="min-h-[40px] rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                          className="min-h-[36px] rounded-xl border border-white/15 bg-black/40 px-3 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
                         />
                         <input
                           ref={setControlRef('ap-url-album-input')}
@@ -3055,12 +3107,12 @@ export const AlbumPickerModal = forwardRef<
                           maxLength={48}
                           placeholder="Album (optional, e.g. Autumn)"
                           aria-label="Custom image album"
-                          className="min-h-[40px] rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                          className="min-h-[36px] rounded-xl border border-white/15 bg-black/40 px-3 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
                         />
                       </div>
 
                       {namedAlbums.length > 0 && (
-                        <div className="space-y-1.5">
+                        <div className="space-y-1">
                           <div className="text-[11px] font-medium text-white/65">
                             Quick-Pick Existing Album
                           </div>
@@ -3081,7 +3133,7 @@ export const AlbumPickerModal = forwardRef<
                                       getAlbumPoolKey(prev) === album.key ? '' : album.label
                                     );
                                   }}
-                                  className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-medium transition-colors ${
+                                  className={`inline-flex min-h-[32px] items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-medium transition-colors ${
                                     active
                                       ? 'bg-white font-semibold text-[#07080A]'
                                       : 'border border-white/15 bg-white/5 text-white/80 hover:bg-white/12'
@@ -3155,9 +3207,9 @@ export const AlbumPickerModal = forwardRef<
               searchResults.every((r) => selectedSearchIds[r.id]);
 
             return (
-              <div className="space-y-4">
+              <div className="space-y-2">
                 {/* Query & Phone QR Search Bar */}
-                <div className="space-y-3 rounded-2xl border border-white/12 bg-white/[0.04] p-4">
+                <div className="space-y-2 rounded-xl border border-white/12 bg-white/[0.04] p-2.5">
                   <div>
                     <h3 className="font-display text-sm font-semibold text-white">
                       Search Public Image Archives (16:9 HD)
@@ -3167,7 +3219,7 @@ export const AlbumPickerModal = forwardRef<
                     </p>
                   </div>
 
-                  <div className="flex flex-col gap-2.5 sm:flex-row">
+                  <div className="flex flex-col gap-2 sm:flex-row">
                     <input
                       ref={setControlRef('ap-search-input')}
                       type="text"
@@ -3191,7 +3243,7 @@ export const AlbumPickerModal = forwardRef<
                       maxLength={100}
                       placeholder="Search keywords (e.g. aurora borealis, autumn forest)"
                       aria-label="Search public image archives"
-                      className="min-h-[44px] flex-1 rounded-xl border border-white/15 bg-black/40 px-3.5 text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
+                      className="min-h-[36px] flex-1 rounded-xl border border-white/15 bg-black/40 px-3 text-sm text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none"
                     />
                     <button
                       ref={(el) => {
@@ -3205,7 +3257,7 @@ export const AlbumPickerModal = forwardRef<
                         setFocus('ap-search-qr');
                         setShowSearchQrModal(true);
                       }}
-                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3.5 text-xs font-medium text-white hover:bg-white/15"
+                      className="inline-flex min-h-[36px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white hover:bg-white/15"
                     >
                       <QrCode size={14} />
                       <span>Phone QR Search</span>
@@ -3220,7 +3272,7 @@ export const AlbumPickerModal = forwardRef<
                         setFocus('ap-search-btn');
                         void runImageSearch();
                       }}
-                      className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90 disabled:opacity-50"
+                      className="inline-flex min-h-[36px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90 disabled:opacity-50"
                     >
                       {searchingImages ? (
                         <RefreshCw size={14} className="animate-spin" />
@@ -3232,7 +3284,7 @@ export const AlbumPickerModal = forwardRef<
                   </div>
 
                   {/* Compact Single-Stop Search Source Filter Button */}
-                  <div className="flex flex-wrap items-center gap-3 border-t border-white/10 pt-3">
+                  <div className="flex flex-wrap items-center gap-2.5 border-t border-white/10 pt-2">
                     <button
                       ref={(el) => {
                         sourceFilterBtnRef.current = el;
@@ -3251,7 +3303,7 @@ export const AlbumPickerModal = forwardRef<
                         setFocus('ap-search-filter-sources');
                         setOpenFilterMenu('sources');
                       }}
-                      className="inline-flex min-h-[42px] shrink-0 items-center justify-between gap-2.5 whitespace-nowrap rounded-xl border border-white/15 bg-[#161B26] px-3.5 text-xs font-medium text-white hover:border-white/30 hover:bg-[#1C2230]"
+                      className="inline-flex min-h-[36px] shrink-0 items-center justify-between gap-2 whitespace-nowrap rounded-xl border border-white/15 bg-[#161B26] px-3 text-xs font-medium text-white hover:border-white/30 hover:bg-[#1C2230]"
                     >
                       <SlidersHorizontal size={14} className="shrink-0 text-white/70" />
                       <span className="tabular-nums">
@@ -3274,8 +3326,8 @@ export const AlbumPickerModal = forwardRef<
                   </div>
 
                   {/* Destination Album & Weather Tags */}
-                  <div className="space-y-3 border-t border-white/10 pt-3">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+                  <div className="space-y-2 border-t border-white/10 pt-2">
+                    <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2.5">
                       <input
                         ref={setControlRef('ap-search-album-input')}
                         type="text"
@@ -3295,7 +3347,7 @@ export const AlbumPickerModal = forwardRef<
                         maxLength={48}
                         placeholder="Album name (optional, e.g. Autumn, Space)"
                         aria-label="Destination album for added search images"
-                        className="min-h-[42px] flex-1 rounded-xl border border-white/15 bg-black/40 px-3.5 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none sm:max-w-xs"
+                        className="min-h-[36px] flex-1 rounded-xl border border-white/15 bg-black/40 px-3 text-xs text-white placeholder:text-white/40 focus:border-white/50 focus:outline-none sm:max-w-xs"
                       />
                       <span className="text-[11px] text-white/55">
                         {normalizeAlbumName(searchAlbumInput)
@@ -3305,7 +3357,7 @@ export const AlbumPickerModal = forwardRef<
                     </div>
 
                     {namedAlbums.length > 0 && (
-                      <div className="space-y-1.5">
+                      <div className="space-y-1">
                         <div className="text-[11px] font-medium text-white/65">
                           Quick-Pick Existing Album
                         </div>
@@ -3326,7 +3378,7 @@ export const AlbumPickerModal = forwardRef<
                                     getAlbumPoolKey(prev) === album.key ? '' : album.label
                                   );
                                 }}
-                                className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-medium transition-colors ${
+                                className={`inline-flex min-h-[32px] items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-medium transition-colors ${
                                   active
                                     ? 'bg-white font-semibold text-[#07080A]'
                                     : 'border border-white/15 bg-white/5 text-white/80 hover:bg-white/12'
@@ -3347,7 +3399,7 @@ export const AlbumPickerModal = forwardRef<
                       </div>
                     )}
 
-                    <div className="space-y-1.5">
+                    <div className="space-y-1">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-[11px] font-medium text-white/65">
                           Weather Moods for Added Images
@@ -3373,7 +3425,7 @@ export const AlbumPickerModal = forwardRef<
                                   toggleItemWeatherTag(prev, opt.id)
                                 );
                               }}
-                              className={`min-h-[44px] whitespace-nowrap rounded-xl px-3 text-xs font-medium transition-colors ${
+                              className={`min-h-[34px] whitespace-nowrap rounded-xl px-2.5 text-xs font-medium transition-colors ${
                                 active
                                   ? 'bg-white font-semibold text-[#07080A]'
                                   : 'border border-white/15 bg-white/5 text-white/75 hover:bg-white/12'
@@ -3395,8 +3447,8 @@ export const AlbumPickerModal = forwardRef<
 
                 {/* Selection Bar + 16:9 Multi-Select Results Grid + Load More */}
                 {searchResults.length > 0 && (
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/25 px-3.5 py-2.5">
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/25 px-3 py-2">
                       <span className="tabular-nums text-xs text-white/75">
                         {searchResults.length} landscape HD{' '}
                         {searchResults.length === 1 ? 'result' : 'results'} ·{' '}
@@ -3418,7 +3470,7 @@ export const AlbumPickerModal = forwardRef<
                             setFocus('ap-search-select-all');
                             toggleSelectAllSearchResults();
                           }}
-                          className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3.5 text-xs font-medium text-white hover:bg-white/15"
+                          className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/8 px-3 text-xs font-medium text-white hover:bg-white/15"
                         >
                           <span>{allSearchTicked ? 'Clear Ticks' : 'Select All'}</span>
                         </button>
@@ -3432,7 +3484,7 @@ export const AlbumPickerModal = forwardRef<
                             }
                             onFocus={() => setFocus('ap-search-import')}
                             onClick={importSelectedSearchResults}
-                            className="inline-flex min-h-[42px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+                            className="inline-flex min-h-[36px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
                           >
                             <Check size={14} />
                             <span className="tabular-nums">
@@ -3444,7 +3496,7 @@ export const AlbumPickerModal = forwardRef<
                     </div>
 
                     {/* Widescreen 16:9 Multi-Select Results Grid */}
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                       {searchResults.map((item) => {
                         const ticked = Boolean(selectedSearchIds[item.id]);
                         const resolvedPreview = resolveWallpaperDisplayUrl(item.previewUrl);
@@ -3521,7 +3573,7 @@ export const AlbumPickerModal = forwardRef<
                                 <Check size={14} strokeWidth={2.75} />
                               </span>
                             </div>
-                            <div className="px-3 py-2">
+                            <div className="px-2.5 py-1.5">
                               <div className="truncate text-xs font-medium text-white">
                                 {item.title}
                               </div>
@@ -3537,7 +3589,7 @@ export const AlbumPickerModal = forwardRef<
 
                     {/* Bottom Pagination & Quick Add Bar */}
                     {(hasMoreSearchResults || searchingMore || selectedSearchItems.length > 0) && (
-                      <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                      <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
                         {(hasMoreSearchResults || searchingMore) && (
                           <button
                             ref={setControlRef('ap-search-load-more')}
@@ -3551,7 +3603,7 @@ export const AlbumPickerModal = forwardRef<
                               setFocus('ap-search-load-more');
                               void loadMoreSearchResults();
                             }}
-                            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-white/20 bg-white/8 px-5 text-xs font-semibold text-white hover:bg-white/15 disabled:opacity-50"
+                            className="inline-flex min-h-[36px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-white/20 bg-white/8 px-4 text-xs font-semibold text-white hover:bg-white/15 disabled:opacity-50"
                           >
                             <RefreshCw
                               size={14}
@@ -3572,7 +3624,7 @@ export const AlbumPickerModal = forwardRef<
                             }
                             onFocus={() => setFocus('ap-search-import-bottom')}
                             onClick={importSelectedSearchResults}
-                            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white px-5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+                            className="inline-flex min-h-[36px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
                           >
                             <Check size={14} />
                             <span className="tabular-nums">
@@ -3612,7 +3664,7 @@ export const AlbumPickerModal = forwardRef<
               setFocus(targetFocusId);
               requestAnimationFrame(() => trigger?.focus({ preventScroll: true }));
             }}
-            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-3 backdrop-blur-sm"
             role="dialog"
             aria-modal="true"
             aria-label={
@@ -3626,9 +3678,9 @@ export const AlbumPickerModal = forwardRef<
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="tv-surface flex max-h-[80vh] w-full max-w-md flex-col overflow-hidden rounded-3xl border border-white/20 bg-[#111520]/95 shadow-2xl backdrop-blur-2xl"
+              className="tv-surface flex max-h-[88vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#111520]/95 shadow-2xl backdrop-blur-2xl sm:rounded-3xl"
             >
-              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-5 py-4">
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-2.5">
                 <div className="min-w-0 flex-1">
                   <h3 className="font-display truncate text-sm font-semibold text-white sm:text-base">
                     {openFilterMenu === 'category'
@@ -3668,13 +3720,13 @@ export const AlbumPickerModal = forwardRef<
                     requestAnimationFrame(() => trigger?.focus({ preventScroll: true }));
                   }}
                   aria-label="Close filter dropdown"
-                  className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
+                  className="flex min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
                 >
                   <X size={17} />
                 </button>
               </div>
 
-              <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-3.5 sm:p-4">
+              <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2.5 sm:p-3">
                 {openFilterMenu === 'sources' ? (
                   <>
                     {(() => {
@@ -3695,7 +3747,7 @@ export const AlbumPickerModal = forwardRef<
                               allSourcesOn ? [] : SEARCH_ARCHIVE_SOURCES.map((s) => s.id)
                             );
                           }}
-                          className={`flex min-h-[42px] w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-left text-xs font-semibold transition-colors sm:text-sm ${
+                          className={`flex min-h-[36px] w-full items-center justify-between gap-2.5 rounded-xl px-3 py-1.5 text-left text-xs font-semibold transition-colors sm:text-sm ${
                             allSourcesOn
                               ? 'bg-white text-[#07080A]'
                               : 'border border-white/15 bg-white/8 text-white hover:bg-white/14'
@@ -3751,7 +3803,7 @@ export const AlbumPickerModal = forwardRef<
                                 : [...prev, src.id]
                             );
                           }}
-                          className={`flex min-h-[42px] w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-left text-xs transition-colors sm:text-sm ${
+                          className={`flex min-h-[36px] w-full items-center justify-between gap-2.5 rounded-xl px-3 py-1.5 text-left text-xs transition-colors sm:text-sm ${
                             selected
                               ? 'bg-white/14 font-medium text-white ring-1 ring-white/25'
                               : 'bg-white/5 text-white/65 hover:bg-white/10 hover:text-white'
@@ -3797,7 +3849,7 @@ export const AlbumPickerModal = forwardRef<
                             sourceFilterBtnRef.current?.focus({ preventScroll: true })
                           );
                         }}
-                        className="flex min-h-[42px] w-full items-center justify-center rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90 sm:text-sm"
+                        className="flex min-h-[36px] w-full items-center justify-center rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90 sm:text-sm"
                       >
                         Done
                       </button>
@@ -3827,7 +3879,7 @@ export const AlbumPickerModal = forwardRef<
                               categoryBtnRef.current?.focus({ preventScroll: true })
                             );
                           }}
-                          className={`flex min-h-[42px] w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-left text-xs transition-colors sm:text-sm ${
+                          className={`flex min-h-[36px] w-full items-center justify-between gap-2.5 rounded-xl px-3 py-1.5 text-left text-xs transition-colors sm:text-sm ${
                             selected
                               ? 'bg-white font-semibold text-[#07080A]'
                               : 'bg-white/5 text-white/85 hover:bg-white/12 hover:text-white'
@@ -3870,7 +3922,7 @@ export const AlbumPickerModal = forwardRef<
                               weatherBtnRef.current?.focus({ preventScroll: true })
                             );
                           }}
-                          className={`flex min-h-[42px] w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-left text-xs transition-colors sm:text-sm ${
+                          className={`flex min-h-[36px] w-full items-center justify-between gap-2.5 rounded-xl px-3 py-1.5 text-left text-xs transition-colors sm:text-sm ${
                             selected
                               ? 'bg-white font-semibold text-[#07080A]'
                               : 'bg-white/5 text-white/85 hover:bg-white/12 hover:text-white'
@@ -3892,16 +3944,16 @@ export const AlbumPickerModal = forwardRef<
       {editingWallpaper && (
         <div
           onClick={closeTagEditor}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/65 p-3 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-label={`Edit Weather Tags for ${editingWallpaper.title}`}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="tv-surface max-h-[85vh] w-full max-w-xl overflow-y-auto rounded-3xl border border-white/20 bg-[#111520]/95 p-5 shadow-2xl backdrop-blur-2xl"
+            className="tv-surface max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-white/20 bg-[#111520]/95 p-3.5 shadow-2xl backdrop-blur-2xl sm:rounded-3xl sm:p-4"
           >
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
               <div className="w-full shrink-0 overflow-hidden rounded-2xl border border-white/15 bg-black/50 sm:w-48">
                 <div className="aspect-video w-full overflow-hidden">
                   {(() => {
@@ -4077,7 +4129,7 @@ export const AlbumPickerModal = forwardRef<
                   </div>
                 )}
 
-                <div className="mt-3 flex flex-wrap gap-2">
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
                   {WEATHER_TAG_OPTIONS.map((opt) => {
                     const currentTags = getEffectiveWeatherTags(
                       editingWallpaper,
@@ -4091,7 +4143,7 @@ export const AlbumPickerModal = forwardRef<
                         onClick={() =>
                           onToggleImageWeatherTag(editingWallpaper.id, opt.id)
                         }
-                        className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors ${
+                        className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors ${
                           selected
                             ? 'border-white bg-white font-semibold text-[#07080A]'
                             : 'border-white/15 bg-white/6 text-white/80 hover:bg-white/12'
@@ -4104,11 +4156,11 @@ export const AlbumPickerModal = forwardRef<
                   })}
                 </div>
 
-                <div className="mt-4 flex justify-end">
+                <div className="mt-3 flex justify-end">
                   <button
                     type="button"
                     onClick={closeTagEditor}
-                    className="min-h-[38px] rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+                    className="min-h-[34px] rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
                   >
                     Done
                   </button>
@@ -4132,22 +4184,30 @@ export const AlbumPickerModal = forwardRef<
             setUrlPasteNotice(
               'Pasted from phone — review the fields and select Add Image URL to save.'
             );
-            requestAnimationFrame(() =>
-              customUrlAddBtnRef.current?.focus({ preventScroll: true })
-            );
-            setFocus('ap-url-add');
           }}
-          onClose={() => {
+          onClose={(receivedCount = 0) => {
             setShowUrlQrModal(false);
-            setFocus('ap-url-qr');
-            requestAnimationFrame(() => {
-              if (
-                document.activeElement === document.body ||
-                !document.activeElement
-              ) {
-                customUrlQrBtnRef.current?.focus({ preventScroll: true });
-              }
-            });
+            if (receivedCount > 0) {
+              setFocus('ap-url-add');
+              requestAnimationFrame(() => {
+                if (
+                  document.activeElement === document.body ||
+                  !document.activeElement
+                ) {
+                  customUrlAddBtnRef.current?.focus({ preventScroll: true });
+                }
+              });
+            } else {
+              setFocus('ap-url-qr');
+              requestAnimationFrame(() => {
+                if (
+                  document.activeElement === document.body ||
+                  !document.activeElement
+                ) {
+                  customUrlQrBtnRef.current?.focus({ preventScroll: true });
+                }
+              });
+            }
           }}
         />
       )}
@@ -4234,17 +4294,19 @@ export const AlbumPickerModal = forwardRef<
             setFocus('ap-tab-images');
             setSectionTab('images');
           }}
-          onClose={() => {
+          onClose={(lastAction) => {
             setShowSearchQrModal(false);
-            setFocus('ap-search-qr');
-            requestAnimationFrame(() => {
-              if (
-                document.activeElement === document.body ||
-                !document.activeElement
-              ) {
-                searchQrBtnRef.current?.focus({ preventScroll: true });
-              }
-            });
+            if (!lastAction) {
+              setFocus('ap-search-qr');
+              requestAnimationFrame(() => {
+                if (
+                  document.activeElement === document.body ||
+                  !document.activeElement
+                ) {
+                  searchQrBtnRef.current?.focus({ preventScroll: true });
+                }
+              });
+            }
           }}
         />
       )}
@@ -4275,6 +4337,111 @@ export const AlbumPickerModal = forwardRef<
           }}
         />
       )}
+
+      {showStockAmbientInfoModal && (
+        <div
+          onClick={() => {
+            setShowStockAmbientInfoModal(false);
+            setFocus('ap-ambient-prevent-stock-info');
+            requestAnimationFrame(() =>
+              stockAmbientInfoBtnRef.current?.focus({ preventScroll: true })
+            );
+          }}
+          className="fixed inset-0 z-[65] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+          role="dialog"
+          aria-modal="true"
+          aria-label="About Stock Ambient Mode and System Screensaver"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="tv-surface flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/20 bg-[#10141E]/96 shadow-2xl backdrop-blur-2xl"
+          >
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-5 py-3.5">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <Info size={17} className="shrink-0 text-white/85" />
+                <h3 className="font-display truncate text-base font-semibold text-white">
+                  System Screensaver &amp; Ambient Mode
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowStockAmbientInfoModal(false);
+                  setFocus('ap-ambient-prevent-stock-info');
+                  requestAnimationFrame(() =>
+                    stockAmbientInfoBtnRef.current?.focus({ preventScroll: true })
+                  );
+                }}
+                aria-label="Close System Screensaver Info"
+                className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-4 text-xs leading-relaxed text-white/75">
+              <div>
+                <h4 className="font-semibold text-white">Why it still starts after long idle</h4>
+                <p className="mt-1">
+                  This toggle keeps the screen awake only while Ambient TV Launcher stays active in
+                  the foreground. Android TV&apos;s built-in screensaver service is not disabled,
+                  so after extended inactivity or once OS power saving puts the launcher to sleep,
+                  the default screensaver can still launch.
+                </p>
+              </div>
+
+              <div className="border-t border-white/10 pt-3">
+                <h4 className="font-semibold text-white">
+                  Why the stock Ambient Mode menu doesn&apos;t work
+                </h4>
+                <p className="mt-1">
+                  Android TV&apos;s Settings &rarr; Ambient Mode menu is hardwired to internal
+                  services and Google-signed system permissions inside Google&apos;s stock launcher.
+                  A third-party launcher cannot impersonate that package or its signature, so
+                  disabling the stock launcher via ADB leaves the system Ambient Mode menu unable to
+                  open or load albums.
+                </p>
+              </div>
+
+              <div className="border-t border-white/10 pt-3">
+                <h4 className="font-semibold text-white">Built-in system &amp; ADB options</h4>
+                <p className="mt-1">
+                  Android TV runs system-wide screensavers through its{' '}
+                  <span className="font-medium text-white">DreamService</span> framework. To update
+                  Google&apos;s Backdrop albums on an ADB setup, configure them from the Google Home
+                  app on your phone or temporarily re-enable the stock launcher with ADB, apply
+                  your choices, and disable it again. To disable the default screensaver globally or
+                  switch providers, update{' '}
+                  <span className="font-mono text-[11px] text-white/90">screensaver_enabled</span>{' '}
+                  or{' '}
+                  <span className="font-mono text-[11px] text-white/90">
+                    screensaver_components
+                  </span>{' '}
+                  over ADB.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 justify-end border-t border-white/10 px-5 py-3">
+              <button
+                ref={stockAmbientInfoCloseRef}
+                type="button"
+                data-autofocus="true"
+                onClick={() => {
+                  setShowStockAmbientInfoModal(false);
+                  setFocus('ap-ambient-prevent-stock-info');
+                  requestAnimationFrame(() =>
+                    stockAmbientInfoBtnRef.current?.focus({ preventScroll: true })
+                  );
+                }}
+                className="min-h-[38px] shrink-0 whitespace-nowrap rounded-xl bg-white px-5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {showRestoreModal && (
         <div
           onClick={() => {
@@ -4283,7 +4450,7 @@ export const AlbumPickerModal = forwardRef<
               restorableWallpapers.length > 0 ? 'ap-restore-deleted' : 'ap-purge-oldest'
             );
           }}
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-label="Restore Deleted Images"
@@ -4291,9 +4458,9 @@ export const AlbumPickerModal = forwardRef<
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="tv-surface flex max-h-[84vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-white/20 bg-[#10141E]/96 shadow-2xl backdrop-blur-2xl"
+            className="tv-surface flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#10141E]/96 shadow-2xl backdrop-blur-2xl sm:rounded-3xl"
           >
-            <div className="flex shrink-0 items-center justify-between gap-4 border-b border-white/10 px-5 py-3.5 sm:px-6">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-2.5 sm:px-5">
               <div className="min-w-0 flex-1">
                 <h3 className="font-display truncate text-base font-semibold text-white">
                   Restore Deleted Images
@@ -4314,13 +4481,13 @@ export const AlbumPickerModal = forwardRef<
                   );
                 }}
                 aria-label="Close Restore Deleted"
-                className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
+                className="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl text-white/75 hover:bg-white/10 hover:text-white"
               >
                 <X size={18} />
               </button>
             </div>
 
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-white/10 px-5 py-3 sm:px-6">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-2 sm:px-5">
               <div className="flex flex-wrap items-center gap-2">
                 {(() => {
                   const allTicked =
@@ -4346,7 +4513,7 @@ export const AlbumPickerModal = forwardRef<
                           setSelectedRestoreIds(next);
                         }
                       }}
-                      className={`inline-flex min-h-[40px] shrink-0 items-center justify-center whitespace-nowrap rounded-xl px-3.5 text-xs font-semibold transition-colors ${
+                      className={`inline-flex min-h-[36px] shrink-0 items-center justify-center whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition-colors ${
                         allTicked
                           ? 'bg-white text-[#07080A] hover:bg-white/90'
                           : 'border border-white/20 bg-white/8 text-white hover:bg-white/15'
@@ -4377,7 +4544,7 @@ export const AlbumPickerModal = forwardRef<
                       setRestoreFocus('restore-confirm');
                     }
                   }}
-                  className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-red-400/30 bg-red-500/12 px-3.5 text-xs font-medium text-red-100 hover:bg-red-500/22 disabled:opacity-40"
+                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-red-400/30 bg-red-500/12 px-3 text-xs font-medium text-red-100 hover:bg-red-500/22 disabled:opacity-40"
                 >
                   <Trash2 size={13} className="text-red-400" />
                   <span className="tabular-nums">
@@ -4401,7 +4568,7 @@ export const AlbumPickerModal = forwardRef<
                     setShowRestoreModal(false);
                     setFocus(remainingCount > 0 ? 'ap-restore-deleted' : 'ap-purge-oldest');
                   }}
-                  className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90 disabled:opacity-40"
+                  className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-white px-3.5 text-xs font-semibold text-[#07080A] hover:bg-white/90 disabled:opacity-40"
                 >
                   <RotateCcw size={13} />
                   <span className="tabular-nums">
@@ -4413,9 +4580,9 @@ export const AlbumPickerModal = forwardRef<
 
             <div
               ref={restoreBodyRef}
-              className="min-h-0 flex-1 overflow-y-auto p-4 pb-6 sm:p-5 sm:pb-6"
+              className="min-h-0 flex-1 overflow-y-auto p-3 pb-4 sm:p-3.5 sm:pb-4"
             >
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                 {restorableWallpapers.map((item) => {
                   const checked = Boolean(selectedRestoreIds[item.id]);
                   const isBroken = Boolean(brokenRestoreIds[item.id]);
@@ -4527,27 +4694,27 @@ export const QrDetailModal: React.FC<QrDetailModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label="Background Artwork Details"
     >
-      <div className="tv-surface max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-3xl border border-white/15 bg-[#10131C]/95 p-6 text-center shadow-2xl backdrop-blur-2xl">
+      <div className="tv-surface max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-2xl border border-white/15 bg-[#10131C]/95 p-4 text-center shadow-2xl backdrop-blur-2xl sm:rounded-3xl">
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs font-medium text-white/55">Artwork Details</span>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close artwork details"
-            className="flex min-h-[42px] min-w-[42px] shrink-0 items-center justify-center rounded-xl text-white/70 hover:bg-white/10 hover:text-white"
+            className="flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-xl text-white/70 hover:bg-white/10 hover:text-white"
           >
             <X size={18} />
           </button>
         </div>
-        <div className="mx-auto mt-2 flex justify-center">
+        <div className="mx-auto mt-1.5 flex justify-center">
           <QrCodeSvg value={wallpaper.sourceUrl} size={172} />
         </div>
-        <h3 className="font-display mt-4 text-lg font-semibold text-white">
+        <h3 className="font-display mt-3 text-lg font-semibold text-white">
           {wallpaper.title}
         </h3>
         {(wallpaper.creator || wallpaper.album) && (
@@ -4558,13 +4725,13 @@ export const QrDetailModal: React.FC<QrDetailModalProps> = ({
               : ''}
           </p>
         )}
-        <p className="mt-2 break-all text-xs text-white/45">{wallpaper.sourceUrl}</p>
+        <p className="mt-1.5 break-all text-xs text-white/45">{wallpaper.sourceUrl}</p>
         {isHttp && (
           <a
             href={wallpaper.sourceUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="mt-4 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-white px-5 text-xs font-semibold text-[#07080A] hover:bg-white/90"
+            className="mt-3 inline-flex min-h-[38px] items-center justify-center gap-2 rounded-xl bg-white px-4 text-xs font-semibold text-[#07080A] hover:bg-white/90"
           >
             <span>Open Source Page</span>
             <ExternalLink size={14} />
