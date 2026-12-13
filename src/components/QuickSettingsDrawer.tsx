@@ -266,6 +266,22 @@ export const QuickSettingsDrawer = forwardRef<
             const active = document.activeElement as HTMLElement | null;
             curIdx = active ? items.indexOf(active) : -1;
           }
+          if (curIdx === -1 && curId) {
+            const fallbackRowId = curId.startsWith('qs-wifi-')
+              ? 'qs-wifi'
+              : curId.startsWith('qs-bt-')
+              ? 'qs-bluetooth'
+              : curId.startsWith('qs-input-')
+              ? 'qs-inputs'
+              : curId.startsWith('qs-disp-')
+              ? 'qs-display'
+              : null;
+            if (fallbackRowId) {
+              curIdx = items.findIndex(
+                (el) => el.getAttribute('data-qs-id') === fallbackRowId
+              );
+            }
+          }
           if (curIdx === -1) {
             curIdx = Math.max(
               0,
@@ -366,8 +382,20 @@ export const QuickSettingsDrawer = forwardRef<
         activateFocused: () => {
           const items = getOrderedItems();
           const curId = focusedControlIdRef.current;
+          const fallbackRowId = curId.startsWith('qs-wifi-')
+            ? 'qs-wifi'
+            : curId.startsWith('qs-bt-')
+            ? 'qs-bluetooth'
+            : curId.startsWith('qs-input-')
+            ? 'qs-inputs'
+            : curId.startsWith('qs-disp-')
+            ? 'qs-display'
+            : null;
           const target =
             items.find((el) => el.getAttribute('data-qs-id') === curId) ??
+            (fallbackRowId
+              ? items.find((el) => el.getAttribute('data-qs-id') === fallbackRowId)
+              : undefined) ??
             items.find((el) => el.getAttribute('data-qs-id') === 'qs-main') ??
             items[0];
           if (!target) return;

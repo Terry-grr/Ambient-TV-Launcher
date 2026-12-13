@@ -7,6 +7,7 @@ interface AmbientHomeGuardBridge {
   notifyReactMounted?: () => void;
   notifyJsFallbackActive?: () => void;
   notifyDpadHandled?: () => void;
+  setTextInputPassthrough?: (active: boolean) => void;
   openSystemSettings?: () => void;
   openHomeChooser?: () => void;
   reloadLauncher?: () => void;

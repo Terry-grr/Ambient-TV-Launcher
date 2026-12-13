@@ -96,6 +96,7 @@ interface WeatherDrawerProps {
   onToggleSyncBackground: () => void;
   onRefresh: () => void;
   onClose: () => void;
+  liteMode?: boolean;
 }
 
 export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
@@ -111,6 +112,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
   onToggleSyncBackground,
   onRefresh,
   onClose,
+  liteMode = false,
 }) => {
   const [cityQuery, setCityQuery] = useState('');
   const [searching, setSearching] = useState(false);
@@ -157,27 +159,29 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
     setAlertExpanded(false);
   }, [weather.activeLocationLabel]);
 
+  const scrollBehavior: ScrollBehavior = liteMode ? 'auto' : 'smooth';
+
   useEffect(() => {
     if (!expandedForecast) return;
     const raf = requestAnimationFrame(() => {
       expandedDetailRef.current?.scrollIntoView({
         block: 'nearest',
-        behavior: 'smooth',
+        behavior: scrollBehavior,
       });
     });
     return () => cancelAnimationFrame(raf);
-  }, [expandedForecast]);
+  }, [expandedForecast, scrollBehavior]);
 
   useEffect(() => {
     if (!alertExpanded) return;
     const raf = requestAnimationFrame(() => {
       alertDetailRef.current?.scrollIntoView({
         block: 'nearest',
-        behavior: 'smooth',
+        behavior: scrollBehavior,
       });
     });
     return () => cancelAnimationFrame(raf);
-  }, [alertExpanded]);
+  }, [alertExpanded, scrollBehavior]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -218,12 +222,22 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    if (focus.section !== 'header') {
-      const active = document.activeElement as HTMLElement | null;
-      if (active && headerRefs.current.some((btn) => btn === active)) {
-        active.blur();
-      }
+    const active = document.activeElement as HTMLElement | null;
+    if (
+      active &&
+      active === searchInputRef.current &&
+      (focus.section !== 'controls' || focus.index !== 1)
+    ) {
+      armTextInputBorderOnly(searchInputRef.current);
+      active.blur();
+    } else if (
+      focus.section !== 'header' &&
+      active &&
+      headerRefs.current.some((btn) => btn === active)
+    ) {
+      active.blur();
     }
+
     if (focus.section === 'header') {
       scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'auto' });
       const targetBtn = headerRefs.current[focus.index];
@@ -231,22 +245,40 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
         targetBtn.focus({ preventScroll: true });
       }
     } else if (focus.section === 'alert') {
-      alertBannerRef.current?.scrollIntoView({
-        block: 'nearest',
-        behavior: 'smooth',
-      });
+      const targetAlert = alertBannerRef.current;
+      if (targetAlert) {
+        if (document.activeElement !== targetAlert) {
+          targetAlert.focus({ preventScroll: true });
+        }
+        targetAlert.scrollIntoView({
+          block: 'nearest',
+          behavior: scrollBehavior,
+        });
+      }
     } else if (focus.section === 'hourly') {
-      hourlyCardRefs.current[focus.index]?.scrollIntoView({
-        inline: 'nearest',
-        block: 'nearest',
-        behavior: 'smooth',
-      });
+      const targetCard = hourlyCardRefs.current[focus.index];
+      if (targetCard) {
+        if (document.activeElement !== targetCard) {
+          targetCard.focus({ preventScroll: true });
+        }
+        targetCard.scrollIntoView({
+          inline: 'nearest',
+          block: 'nearest',
+          behavior: scrollBehavior,
+        });
+      }
     } else if (focus.section === 'daily') {
-      dailyCardRefs.current[focus.index]?.scrollIntoView({
-        inline: 'nearest',
-        block: 'nearest',
-        behavior: 'smooth',
-      });
+      const targetCard = dailyCardRefs.current[focus.index];
+      if (targetCard) {
+        if (document.activeElement !== targetCard) {
+          targetCard.focus({ preventScroll: true });
+        }
+        targetCard.scrollIntoView({
+          inline: 'nearest',
+          block: 'nearest',
+          behavior: scrollBehavior,
+        });
+      }
     } else if (focus.section === 'controls') {
       const targetControl = controlRefs.current[focus.index];
       if (targetControl) {
@@ -257,14 +289,16 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
           if (document.activeElement !== targetControl) {
             targetControl.focus({ preventScroll: true });
           }
+        } else if (document.activeElement !== targetControl) {
+          targetControl.focus({ preventScroll: true });
         }
         targetControl.scrollIntoView({
           block: 'nearest',
-          behavior: 'smooth',
+          behavior: scrollBehavior,
         });
       }
     }
-  }, [isOpen, focus.section, focus.index]);
+  }, [isOpen, focus.section, focus.index, scrollBehavior]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -334,7 +368,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
     if (!strip) return;
     strip.scrollBy({
       left: direction * Math.max(200, strip.clientWidth * 0.8),
-      behavior: 'smooth',
+      behavior: scrollBehavior,
     });
   };
 
@@ -443,7 +477,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
                   onFocusChange({ section: 'alert', index: 0 });
                   toggleAlertExpanded();
                 }}
-                className={`flex min-h-[40px] w-full items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left text-xs font-medium transition-all focus-visible:outline-none sm:text-sm ${
+                className={`flex min-h-[40px] w-full items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left text-xs font-medium transition-all focus:outline-none focus-visible:outline-none sm:text-sm ${
                   focus.section === 'alert'
                     ? isRedWarning
                       ? 'border-white bg-red-500/25 text-red-100 shadow-[0_0_0_1px_rgba(255,255,255,0.65)]'
@@ -678,7 +712,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
                       onFocusChange({ section: 'hourly', index: idx });
                       toggleExpandedForecast('hourly', idx);
                     }}
-                    className={`flex min-h-[88px] flex-[0_0_calc((100%-1.5rem)/5)] snap-start flex-col items-center justify-between rounded-xl border p-1.5 text-center transition-all min-[390px]:flex-[0_0_calc((100%-2.25rem)/7)] ${
+                    className={`flex min-h-[88px] flex-[0_0_calc((100%-1.5rem)/5)] snap-start flex-col items-center justify-between rounded-xl border p-1.5 text-center transition-all focus:outline-none min-[390px]:flex-[0_0_calc((100%-2.25rem)/7)] ${
                       isFocused
                         ? 'border-white bg-white/16 shadow-[0_0_0_1px_rgba(255,255,255,0.65)]'
                         : isExpanded
@@ -876,7 +910,7 @@ export const WeatherDrawer: React.FC<WeatherDrawerProps> = ({
                       onFocusChange({ section: 'daily', index: idx });
                       toggleExpandedForecast('daily', idx);
                     }}
-                    className={`flex min-h-[98px] flex-col items-center justify-between rounded-xl border p-1.5 text-center transition-all max-[359px]:min-w-[54px] ${
+                    className={`flex min-h-[98px] flex-col items-center justify-between rounded-xl border p-1.5 text-center transition-all focus:outline-none max-[359px]:min-w-[54px] ${
                       isFocused
                         ? 'border-white bg-white/16 shadow-[0_0_0_1px_rgba(255,255,255,0.65)]'
                         : isExpanded

@@ -14,6 +14,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.util.TypedValue;
@@ -48,6 +49,7 @@ public class MainActivity extends BridgeActivity {
     private static final String KEY_PREVENT_STOCK_AMBIENT = "prevent_stock_ambient_mode";
     private static final int LAUNCHER_BG_COLOR = 0xFF050608;
     private static final long OK_LONG_PRESS_MS = 420L;
+    private static final long DPAD_REPEAT_INTERVAL_MS = 135L;
     private static final long NATIVE_BOOT_WATCHDOG_MS = 3000L;
 
     private final Handler okHandler = new Handler(Looper.getMainLooper());
@@ -56,13 +58,14 @@ public class MainActivity extends BridgeActivity {
     private boolean interceptingBridgeContentView = false;
     private volatile boolean reactReady = false;
     private volatile boolean jsFallbackActive = false;
+    private volatile boolean jsTextInputPassthrough = false;
     private volatile boolean activityStopped = false;
     private volatile boolean rendererEvictedInBackground = false;
     private boolean bridgeInitFailed = false;
     private volatile String lastWebViewError = null;
     private volatile long nativeDpadSeq = 0L;
     private volatile long jsAckedDpadSeq = 0L;
-    private Runnable pendingDpadFallbackRunnable = null;
+    private long lastDpadHoldDispatchMs = 0L;
 
     private FrameLayout rootHost = null;
     private FrameLayout webViewHost = null;
@@ -190,12 +193,18 @@ public class MainActivity extends BridgeActivity {
         public void notifyDpadHandled() {
             jsAckedDpadSeq = nativeDpadSeq;
         }
+
+        @JavascriptInterface
+        public void setTextInputPassthrough(boolean active) {
+            jsTextInputPassthrough = active;
+        }
     }
 
     private void onWebViewReadySignal(String source) {
         Log.i(LOG_TAG, "WebView ready signal received (" + source + ")");
         reactReady = true;
         jsFallbackActive = false;
+        jsTextInputPassthrough = false;
         runOnUiThread(() -> {
             bootHandler.removeCallbacks(bootWatchdogRunnable);
             hideNativeHomeFallback();
@@ -557,6 +566,8 @@ public class MainActivity extends BridgeActivity {
         Log.i(LOG_TAG, "Retrying launcher WebView load...");
         reactReady = false;
         jsFallbackActive = false;
+        jsTextInputPassthrough = false;
+        lastDpadHoldDispatchMs = 0L;
         lastWebViewError = null;
         hideNativeHomeFallback();
         if (!bridgeInitFailed && getBridge() != null && getBridge().getWebView() != null) {
@@ -773,6 +784,8 @@ public class MainActivity extends BridgeActivity {
             @Override
             public void onPageStarted(WebView view) {
                 Log.i(LOG_TAG, "WebView onPageStarted: " + view.getUrl());
+                jsTextInputPassthrough = false;
+                lastDpadHoldDispatchMs = 0L;
             }
 
             @Override
@@ -891,9 +904,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onPause() {
         okHandler.removeCallbacks(okLongPressRunnable);
-        if (pendingDpadFallbackRunnable != null) {
-            okHandler.removeCallbacks(pendingDpadFallbackRunnable);
-        }
+        lastDpadHoldDispatchMs = 0L;
         super.onPause();
     }
 
@@ -1034,36 +1045,41 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         }
-        final String dpadDir =
-            event.getAction() == KeyEvent.ACTION_DOWN
-                ? mapDpadDirection(event.getKeyCode())
-                : null;
-        final long expectedDpadSeq = dpadDir != null ? ++nativeDpadSeq : 0L;
-        if (dpadDir != null && wv != null) {
-            if (pendingDpadFallbackRunnable != null) {
-                okHandler.removeCallbacks(pendingDpadFallbackRunnable);
+        final String dpadDir = mapDpadDirection(event.getKeyCode());
+        if (dpadDir != null && reactReady && !jsFallbackActive && !jsTextInputPassthrough && wv != null) {
+            int action = event.getAction();
+            if (action == KeyEvent.ACTION_DOWN) {
+                boolean isRepeat = event.getRepeatCount() > 0;
+                long nowMs = SystemClock.uptimeMillis();
+                if (!isRepeat) {
+                    lastDpadHoldDispatchMs = nowMs;
+                } else if (nowMs - lastDpadHoldDispatchMs < DPAD_REPEAT_INTERVAL_MS) {
+                    return true;
+                } else {
+                    lastDpadHoldDispatchMs = nowMs;
+                }
+                final long seq = ++nativeDpadSeq;
+                final String js = "window.dispatchEvent(new CustomEvent('tv-hardware-dpad',{detail:{dir:'"
+                    + dpadDir
+                    + "',repeat:"
+                    + (isRepeat ? "true" : "false")
+                    + ",seq:"
+                    + seq
+                    + "}}));";
+                wv.evaluateJavascript(js, null);
+                return true;
             }
-            pendingDpadFallbackRunnable = () -> {
-                if (isFinishing() || isDestroyed() || nativeFallbackView != null || splashOverlay != null) {
-                    return;
-                }
-                if (jsAckedDpadSeq < expectedDpadSeq && getBridge() != null && getBridge().getWebView() != null) {
-                    final WebView activeWv = getBridge().getWebView();
-                    Log.d(LOG_TAG, "WebView dropped DPAD " + dpadDir + "; dispatching fallback event.");
-                    activeWv.evaluateJavascript(
-                        "window.dispatchEvent(new CustomEvent('tv-hardware-dpad',{detail:'" + dpadDir + "'}));",
-                        null
-                    );
-                }
-            };
-            okHandler.postDelayed(pendingDpadFallbackRunnable, 35L);
+            if (action == KeyEvent.ACTION_UP) {
+                lastDpadHoldDispatchMs = 0L;
+                return true;
+            }
+            return true;
         }
 
+        boolean hadFocus = wv != null && wv.hasFocus();
         boolean handled = super.dispatchKeyEvent(event);
-        if (!handled && wv != null) {
-            if (!wv.hasFocus()) {
-                wv.requestFocus();
-            }
+        if (!handled && wv != null && !hadFocus) {
+            wv.requestFocus();
             handled = wv.dispatchKeyEvent(event);
         }
         return handled;
@@ -1071,9 +1087,6 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
-        if (pendingDpadFallbackRunnable != null) {
-            okHandler.removeCallbacks(pendingDpadFallbackRunnable);
-        }
         okHandler.removeCallbacks(okLongPressRunnable);
         bootHandler.removeCallbacks(bootWatchdogRunnable);
         super.onDestroy();

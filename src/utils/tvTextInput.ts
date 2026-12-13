@@ -44,6 +44,24 @@ export function isActivelyEditingTextElement(el: EventTarget | null): boolean {
   );
 }
 
+export function syncTextInputPassthrough(active?: boolean): void {
+  try {
+    const guard = window.AmbientHomeGuard;
+    if (!guard?.setTextInputPassthrough) return;
+    if (typeof active === 'boolean') {
+      guard.setTextInputPassthrough(active);
+      return;
+    }
+    const el = document.activeElement as HTMLElement | null;
+    const shouldPassthrough =
+      el !== null &&
+      (el.tagName === 'SELECT' || isActivelyEditingTextElement(el));
+    guard.setTextInputPassthrough(shouldPassthrough);
+  } catch {
+    // Ignore native bridge sync errors
+  }
+}
+
 function scheduleClearActivating(el: HTMLElement, delayMs = 180): void {
   const existing = ACTIVATING_TIMERS.get(el);
   if (existing !== undefined) {
@@ -68,6 +86,7 @@ export function armTextInputBorderOnly(
   delete el.dataset.tvPointerWasLocked;
   delete el.dataset.tvTextEditing;
   el.readOnly = shouldUseReadOnlyNavigationGuard();
+  syncTextInputPassthrough();
 }
 
 export function unlockTextInputOnPointerDown(
@@ -78,6 +97,7 @@ export function unlockTextInputOnPointerDown(
   el.dataset.tvActivating = 'true';
   el.dataset.tvTextEditing = 'true';
   el.readOnly = false;
+  syncTextInputPassthrough(true);
   scheduleClearActivating(el, 220);
 }
 
@@ -96,6 +116,7 @@ export function activateTextInputEdit(
   el.dataset.tvActivating = 'true';
   el.dataset.tvTextEditing = 'true';
   el.readOnly = false;
+  syncTextInputPassthrough(true);
   scheduleClearActivating(el, 220);
 
   // On Android WebView, if an input already held focus while readOnly was true,

@@ -23,7 +23,15 @@
     <link
       href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.onload=null;this.media='all'"
     />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
   </head>
   <body class="bg-[#050608] text-white antialiased selection:bg-white/20 selection:text-white overflow-hidden">
     <div id="root">
@@ -110,12 +118,16 @@
           if (homeBtn) homeBtn.hidden = false;
         }
 
-        function showFallback(reason) {
+        function showFallback(reason, isError) {
           if (window.__AMBIENT_TV_MOUNTED__ || !fallbackEl) return;
           window.__AMBIENT_TV_FALLBACK_SHOWN__ = true;
           document.documentElement.classList.remove('tv-launching');
           try {
-            console.error('[AmbientTV] JS boot fallback shown: ' + (reason || 'unknown reason'));
+            if (isError === false && !nativeGuard()) {
+              console.warn('[AmbientTV] Slow preview boot notice: ' + (reason || 'timeout'));
+            } else {
+              console.error('[AmbientTV] JS boot fallback shown: ' + (reason || 'unknown reason'));
+            }
           } catch (_) {}
           if (msgEl && reason) {
             msgEl.textContent = reason;
@@ -133,13 +145,14 @@
           if (retryBtn) retryBtn.focus();
         }
 
-        var bootTimeoutMs = nativeGuard() ? 3000 : 12000;
+        var bootTimeoutMs = nativeGuard() ? 3000 : 30000;
         var bootTimer = window.setTimeout(function () {
           if (!window.__AMBIENT_TV_MOUNTED__) {
             showFallback(
               nativeGuard()
                 ? 'WebView failed to load within 3 seconds. Your Home screen stayed open safely.'
-                : 'Preview took longer than expected to finish loading. Please retry.'
+                : 'Preview took longer than expected to finish loading. Please retry.',
+              Boolean(nativeGuard())
             );
           }
         }, bootTimeoutMs);

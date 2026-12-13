@@ -94,6 +94,7 @@ import {
   armTextInputBorderOnly,
   isActivelyEditingTextElement,
   isTextInputElement,
+  syncTextInputPassthrough,
   unlockTextInputOnPointerDown,
 } from './utils/tvTextInput';
 import {
@@ -159,6 +160,17 @@ const STORAGE_KEYS = {
   activeWallpaperSnapshot: 'ambient_tv_active_wallpaper_snapshot_v1',
   weatherPrefs: 'ambient_tv_weather_prefs_v1',
 };
+
+function getInitialWeatherDrawerFocus(weather: {
+  activeAlerts: unknown[];
+  hourly24Hours: unknown[];
+  daily7Days: unknown[];
+}): WeatherDrawerFocus {
+  if (weather.activeAlerts.length > 0) return { section: 'alert', index: 0 };
+  if (weather.hourly24Hours.length > 0) return { section: 'hourly', index: 0 };
+  if (weather.daily7Days.length > 0) return { section: 'daily', index: 0 };
+  return { section: 'controls', index: 0 };
+}
 
 function readJsonStorage<T>(key: string, fallback: T): T {
   try {
@@ -1825,7 +1837,10 @@ export default function App() {
   // Auto-focus first control & keep modal/drawer text inputs border-only until OK/tap
   useEffect(() => {
     const dialogOverlayActive = modal !== null || screen === 'weather';
-    if (!dialogOverlayActive) return;
+    if (!dialogOverlayActive) {
+      syncTextInputPassthrough(false);
+      return;
+    }
     let subTimer: number | null = null;
     const armIdleInputs = (dialog: HTMLElement) => {
       const inputs = dialog.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
@@ -1848,6 +1863,7 @@ export default function App() {
       const dialog = getActiveDialog();
       if (!dialog) return;
       armIdleInputs(dialog);
+      syncTextInputPassthrough();
       if (!modal || dialog.dataset.reactFocusManaged === 'true') {
         return;
       }
@@ -1874,6 +1890,7 @@ export default function App() {
     };
 
     const onFocusIn = (e: FocusEvent) => {
+      syncTextInputPassthrough();
       if (!modal) return;
       const dialog = getActiveDialog();
       if (!dialog || !(e.target instanceof HTMLElement) || !dialog.contains(e.target)) return;
@@ -1908,6 +1925,8 @@ export default function App() {
       if (isTextInputElement(e.target)) {
         if (e.target.dataset.tvActivating === 'true') return;
         armTextInputBorderOnly(e.target);
+      } else if (e.target instanceof HTMLElement && e.target.tagName === 'SELECT') {
+        window.setTimeout(() => syncTextInputPassthrough(), 0);
       }
     };
 
@@ -1932,6 +1951,7 @@ export default function App() {
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('click', onInputClick, true);
       document.removeEventListener('focusout', onFocusOut, true);
+      syncTextInputPassthrough(false);
     };
   }, [modal, screen, isNativeAndroid]);
 
@@ -1970,10 +1990,7 @@ export default function App() {
           if (homeFocusIndex < pinnedApps.length - 1) {
             setHomeFocusIndex((i) => i + 1);
           } else {
-            setWeatherFocus({
-              section: weather.activeAlerts.length > 0 ? 'alert' : 'hourly',
-              index: 0,
-            });
+            setWeatherFocus(getInitialWeatherDrawerFocus(weather));
             setScreen('weather');
           }
         } else if (dir === 'up') {
@@ -2038,8 +2055,11 @@ export default function App() {
             setScreen('default');
             return;
           }
+          return;
         }
 
+        const hasHourly = weather.hourly24Hours.length > 0;
+        const hasDaily = weather.daily7Days.length > 0;
         const hourMax = Math.max(0, weather.hourly24Hours.length - 1);
         const dayMax = Math.max(0, weather.daily7Days.length - 1);
         const hasAlerts = weather.activeAlerts.length > 0;
@@ -2054,7 +2074,15 @@ export default function App() {
           } else if (dir === 'right') {
             setWeatherFocus({ section: 'header', index: 1 });
           } else if (dir === 'down') {
-            setWeatherFocus({ section: hasAlerts ? 'alert' : 'hourly', index: 0 });
+            setWeatherFocus(
+              hasAlerts
+                ? { section: 'alert', index: 0 }
+                : hasHourly
+                ? { section: 'hourly', index: 0 }
+                : hasDaily
+                ? { section: 'daily', index: 0 }
+                : { section: 'controls', index: 0 }
+            );
           }
           return;
         }
@@ -2065,7 +2093,13 @@ export default function App() {
           } else if (dir === 'up') {
             setWeatherFocus({ section: 'header', index: 1 });
           } else if (dir === 'down') {
-            setWeatherFocus({ section: 'hourly', index: 0 });
+            setWeatherFocus(
+              hasHourly
+                ? { section: 'hourly', index: 0 }
+                : hasDaily
+                ? { section: 'daily', index: 0 }
+                : { section: 'controls', index: 0 }
+            );
           }
           return;
         }
@@ -2087,10 +2121,11 @@ export default function App() {
               hasAlerts ? { section: 'alert', index: 0 } : { section: 'header', index: 1 }
             );
           } else if (dir === 'down') {
-            setWeatherFocus({
-              section: 'daily',
-              index: Math.min(dayMax, weatherFocus.index % 7),
-            });
+            setWeatherFocus(
+              hasDaily
+                ? { section: 'daily', index: Math.min(dayMax, weatherFocus.index % 7) }
+                : { section: 'controls', index: 0 }
+            );
           }
           return;
         }
@@ -2108,10 +2143,13 @@ export default function App() {
               index: Math.min(dayMax, f.index + 1),
             }));
           } else if (dir === 'up') {
-            setWeatherFocus({
-              section: 'hourly',
-              index: Math.min(hourMax, weatherFocus.index),
-            });
+            setWeatherFocus(
+              hasHourly
+                ? { section: 'hourly', index: Math.min(hourMax, weatherFocus.index) }
+                : hasAlerts
+                ? { section: 'alert', index: 0 }
+                : { section: 'header', index: 1 }
+            );
           } else if (dir === 'down') {
             setWeatherFocus({ section: 'controls', index: 0 });
           }
@@ -2149,7 +2187,15 @@ export default function App() {
           }
         } else if (dir === 'up') {
           if (weatherFocus.index === 0) {
-            setWeatherFocus({ section: 'daily', index: 0 });
+            setWeatherFocus(
+              hasDaily
+                ? { section: 'daily', index: 0 }
+                : hasHourly
+                ? { section: 'hourly', index: 0 }
+                : hasAlerts
+                ? { section: 'alert', index: 0 }
+                : { section: 'header', index: 1 }
+            );
           } else if (weatherFocus.index === 1 || weatherFocus.index === 2) {
             setWeatherFocus({ section: 'controls', index: 0 });
           } else if (weatherFocus.index === 3 || weatherFocus.index === 4) {
@@ -2199,9 +2245,7 @@ export default function App() {
       drawerFocusIndex,
       apps.length,
       movingAppId,
-      weather.hourly24Hours.length,
-      weather.daily7Days.length,
-      weather.activeAlerts.length,
+      weather,
       weatherFocus,
       handleSwapOrMoveApp,
       handleNextWallpaper,
@@ -2341,31 +2385,25 @@ export default function App() {
   const handleDirectionRef = useRef(handleDirection);
   handleDirectionRef.current = handleDirection;
   const lastDpadDispatchRef = useRef<number>(0);
-  const dpadDebounceTimerRef = useRef<number | null>(null);
-  const pendingDpadDirRef = useRef<'up' | 'down' | 'left' | 'right' | null>(null);
+  const lastDpadDirRef = useRef<'up' | 'down' | 'left' | 'right' | null>(null);
   const dispatchDirectionDebounced = useCallback(
-    (dir: 'up' | 'down' | 'left' | 'right') => {
-      const DPAD_DEBOUNCE_MS = 50;
+    (
+      dir: 'up' | 'down' | 'left' | 'right',
+      options?: { isRepeat?: boolean }
+    ) => {
+      const isRepeat = Boolean(options?.isRepeat);
       const now = performance.now();
       const elapsed = now - lastDpadDispatchRef.current;
-      if (elapsed >= DPAD_DEBOUNCE_MS && dpadDebounceTimerRef.current === null) {
-        lastDpadDispatchRef.current = now;
-        handleDirectionRef.current(dir);
+      if (isRepeat) {
+        if (elapsed < 130) {
+          return;
+        }
+      } else if (elapsed < 25 && dir === lastDpadDirRef.current) {
         return;
       }
-      pendingDpadDirRef.current = dir;
-      if (dpadDebounceTimerRef.current === null) {
-        const waitMs = Math.max(0, DPAD_DEBOUNCE_MS - elapsed);
-        dpadDebounceTimerRef.current = window.setTimeout(() => {
-          dpadDebounceTimerRef.current = null;
-          const nextDir = pendingDpadDirRef.current;
-          pendingDpadDirRef.current = null;
-          if (nextDir) {
-            lastDpadDispatchRef.current = performance.now();
-            handleDirectionRef.current(nextDir);
-          }
-        }, waitMs);
-      }
+      lastDpadDispatchRef.current = now;
+      lastDpadDirRef.current = dir;
+      handleDirectionRef.current(dir);
     },
     []
   );
@@ -2555,7 +2593,7 @@ export default function App() {
           armTextInputBorderOnly(targetEl);
           if (!modalRef.current) targetEl.blur();
         }
-        dispatchDirectionRef.current(dir);
+        dispatchDirectionRef.current(dir, { isRepeat: e.repeat });
         return;
       }
 
@@ -2579,7 +2617,7 @@ export default function App() {
             setTouchRemoteSuppressed(true);
             armTextInputBorderOnly(targetEl);
             if (!modalRef.current) targetEl.blur();
-            dispatchDirectionRef.current('left');
+            dispatchDirectionRef.current('left', { isRepeat: e.repeat });
             return;
           }
           if (dir === 'right' && atEnd) {
@@ -2587,7 +2625,7 @@ export default function App() {
             setTouchRemoteSuppressed(true);
             armTextInputBorderOnly(targetEl);
             if (!modalRef.current) targetEl.blur();
-            dispatchDirectionRef.current('right');
+            dispatchDirectionRef.current('right', { isRepeat: e.repeat });
             return;
           }
         }
@@ -2597,7 +2635,7 @@ export default function App() {
       if (dir === 'left' || dir === 'right') {
         e.preventDefault();
         setTouchRemoteSuppressed(true);
-        dispatchDirectionRef.current(dir);
+        dispatchDirectionRef.current(dir, { isRepeat: e.repeat });
       } else if (isOkRemoteKey(e)) {
         if (tag === 'SELECT') return;
         if (isActivelyEditingTextInput) return;
@@ -2710,19 +2748,30 @@ export default function App() {
     };
 
     const onHardwareDpad = (e: Event) => {
-      const detail = (e as CustomEvent<string>).detail;
+      const raw = (
+        e as CustomEvent<
+          | 'up'
+          | 'down'
+          | 'left'
+          | 'right'
+          | { dir?: string; repeat?: boolean; seq?: number }
+        >
+      ).detail;
+      const dir = typeof raw === 'string' ? raw : raw?.dir;
+      const isRepeat =
+        typeof raw === 'object' && raw !== null ? Boolean(raw.repeat) : false;
       if (
-        detail !== 'up' &&
-        detail !== 'down' &&
-        detail !== 'left' &&
-        detail !== 'right'
+        dir !== 'up' &&
+        dir !== 'down' &&
+        dir !== 'left' &&
+        dir !== 'right'
       ) {
         return;
       }
       const activeEl = document.activeElement as HTMLElement | null;
       if (activeEl?.tagName === 'SELECT') return;
       if (isActivelyEditingTextElement(activeEl) && isTextInputElement(activeEl)) {
-        if (detail === 'up' || detail === 'down') {
+        if (dir === 'up' || dir === 'down') {
           armTextInputBorderOnly(activeEl);
           if (!modalRef.current) activeEl.blur();
         } else {
@@ -2730,7 +2779,7 @@ export default function App() {
         }
       }
       setTouchRemoteSuppressed(true);
-      dispatchDirectionRef.current(detail);
+      dispatchDirectionRef.current(dir, { isRepeat });
     };
 
     const onHardwareOkLongPress = () => {
@@ -2785,7 +2834,6 @@ export default function App() {
       window.removeEventListener('tv-hardware-ok-longpress-end', onHardwareOkLongPressEnd);
       window.removeEventListener('tv-suppress-touch-remote-wake', onSuppressTouchRemoteWake);
       if (enterHoldTimerRef.current) window.clearTimeout(enterHoldTimerRef.current);
-      if (dpadDebounceTimerRef.current) window.clearTimeout(dpadDebounceTimerRef.current);
     };
   }, []);
 
@@ -2815,10 +2863,7 @@ export default function App() {
         setQsFocusIndex(0);
         setScreen('quick-settings');
       } else if (dx < -60 && screen === 'default') {
-        setWeatherFocus({
-          section: weather.activeAlerts.length > 0 ? 'alert' : 'hourly',
-          index: 0,
-        });
+        setWeatherFocus(getInitialWeatherDrawerFocus(weather));
         setScreen('weather');
       } else if (dx < -60 && screen === 'quick-settings') {
         setScreen('default');
@@ -2917,10 +2962,7 @@ export default function App() {
             <WeatherWidget
               weather={weather}
               onOpenDetail={() => {
-                setWeatherFocus({
-                  section: weather.activeAlerts.length > 0 ? 'alert' : 'hourly',
-                  index: 0,
-                });
+                setWeatherFocus(getInitialWeatherDrawerFocus(weather));
                 setScreen('weather');
               }}
             />
@@ -3048,10 +3090,7 @@ export default function App() {
             onDoneMoving={() => setMovingAppId(null)}
             onOpenWeatherDetail={() => {
               setMovingAppId(null);
-              setWeatherFocus({
-                section: weather.activeAlerts.length > 0 ? 'alert' : 'hourly',
-                index: 0,
-              });
+              setWeatherFocus(getInitialWeatherDrawerFocus(weather));
               setScreen('weather');
             }}
             onBackHome={() => {
@@ -3142,6 +3181,7 @@ export default function App() {
           void refreshWeather(weather.locationMode, weather.manualCity)
         }
         onClose={() => setScreen('default')}
+        liteMode={useLiteMode}
       />
 
       {/* Optional On-Screen Touch D-Pad Remote (auto-hides on hardware D-pad input) */}
